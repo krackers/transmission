@@ -14,16 +14,18 @@
 
 #include "libtransmission-test.h"
 
-static int check_true_count_integrity(tr_bitfield const* bf)
-{
-    size_t manual_count = 0;
-    for (size_t i = 0; i < bf->bit_count; ++i)
-    {
-        if (tr_bitfieldHas(bf, i)) manual_count++;
-    }
-    check_int(manual_count, ==, tr_bitfieldCountTrueBits(bf));
-    return 0;
-}
+#define check_true_count_integrity(bf_ptr)                           \
+    do {                                                             \
+        tr_bitfield const* _bf = (bf_ptr);                           \
+        size_t _manual_count = 0;                                    \
+                                                                     \
+        for (size_t _i = 0; _i < _bf->bit_count; ++_i)               \
+        {                                                            \
+            if (tr_bitfieldHas(_bf, _i)) _manual_count++;            \
+        }                                                            \
+                                                                     \
+        check_int(_manual_count, ==, tr_bitfieldCountTrueBits(_bf)); \
+    } while (0)
 
 static int test_bitfield_count_range(void)
 {
@@ -199,9 +201,10 @@ static int test_out_of_bounds(void)
     tr_bitfield bf;
     tr_bitfieldConstruct(&bf, 10);
 
-    /* Asking for a bit way past the boundary should return false, not segfault */
-    check(!tr_bitfieldHas(&bf, 5000));
-    check(!tr_bitfieldHas(&bf, SIZE_MAX));
+    /* Adding to btifield way past the boundary should be noop */
+    tr_bitfieldAddRange(&bf, 15, 20);
+    tr_bitfieldRemRange(&bf, 11, 15);
+    check(tr_bitfieldHasNone(&bf));
 
     // Unknown length bitfield
     tr_bitfieldDestruct(&bf);
@@ -214,6 +217,15 @@ static int test_out_of_bounds(void)
     // Should not trigger oob if undefined length
     tr_bitfieldAdd(&bf, 500);
     check(tr_bitfieldHas(&bf, 500));
+    // Querying past length is fine for unknown field
+    check(!tr_bitfieldHas(&bf, 600));
+
+    // If set to all, querying has should reutrn true
+    tr_bitfieldSetHasAll(&bf);
+    check(tr_bitfieldHas(&bf, 600));
+    // And setting back to none should clear it.
+    tr_bitfieldSetHasNone(&bf);
+    check(!tr_bitfieldHas(&bf, 600));
 
     tr_bitfieldDestruct(&bf);
     return 0;
@@ -387,7 +399,9 @@ static int test_unaligned_flags_and_raw(void)
     {
         check_bool(tr_bitfieldHas(&f2, i), ==, flags[i]);
     }
-    check(!tr_bitfieldHas(&f2, 14)); /* Should not read the dirty bits */
+    f2.bit_count = 15; // artificially extend bit count so we can read dirty alloc'd bits
+    check(!tr_bitfieldHas(&f2, 13)); /* Should have zero'd out dirty bits */
+    check(!tr_bitfieldHas(&f2, 14)); /* Should have zero'd out dirty bits */
 
     tr_free(raw_bytes);
     tr_bitfieldDestruct(&f1);
@@ -523,22 +537,20 @@ static int test_unbounded_0_length_bitfield(void)
     check(!tr_bitfieldHas(&bf, 10));
     check_int(tr_bitfieldCountTrueBits(&bf), ==, 1);
 
-    /* 4. Range operations are mathematically guaranteed silent no-ops.
-          They should safely return without altering the data. */
-    
-    /* Adding a range shouldn't change anything */
+    /* 4. Range operations on unbounded length
+         should silently extend if needed */
     tr_bitfieldAddRange(&bf, 20, 50);
-    check(!tr_bitfieldHas(&bf, 25)); 
-    check_int(tr_bitfieldCountTrueBits(&bf), ==, 1);
+    check(tr_bitfieldHas(&bf, 27)); 
+    check_int(tr_bitfieldCountRange(&bf, 0, 1000), ==, 31);
+    check_int(tr_bitfieldCountTrueBits(&bf), ==, 31);
 
-    /* Removing a range shouldn't clear the bits we dynamically added */
+    /* Removing a range should work too. */
     tr_bitfieldRemRange(&bf, 0, 1000);
-    check(tr_bitfieldHas(&bf, 500)); 
-    check_int(tr_bitfieldCountTrueBits(&bf), ==, 1);
+    check(tr_bitfieldHasNone(&bf)); 
+    check_int(tr_bitfieldCountTrueBits(&bf), ==, 0);
 
-    /* 5. CountRange explicitly returns 0 for bit_count == 0 */
-    check_int(tr_bitfieldCountRange(&bf, 0, 1000), ==, 0);
-
+    // Verify that setFromFlags clears other bits
+    tr_bitfieldAddRange(&bf, 0, 600);
     bool flags[5] = { true, false, true, false, true };
     tr_bitfieldSetFromFlags(&bf, flags, 5);
     check_int(tr_bitfieldCountTrueBits(&bf), ==, 3);
@@ -556,20 +568,69 @@ static int test_unbounded_0_length_bitfield(void)
     return 0;
 }
 
-static int test_setraw(void)
+static int test_rangeops_unknown(void) {
+    tr_bitfield bf;
+    tr_bitfieldConstruct(&bf, 0);
+    check(!tr_bitfieldHas(&bf, 50));
+
+    tr_bitfieldAddRange(&bf, 5, 7);
+    check_int(tr_bitfieldCountTrueBits(&bf), ==, 2);
+    check(!tr_bitfieldHas(&bf, 4));
+    check(tr_bitfieldHas(&bf, 5));
+    check(tr_bitfieldHas(&bf, 6));
+    check(!tr_bitfieldHas(&bf, 7));
+
+    check_int(tr_bitfieldCountRange(&bf, 5, 7), ==, 2);
+    check_int(tr_bitfieldCountRange(&bf, 5, 11), ==, 2);
+    check_int(tr_bitfieldCountRange(&bf, 3, 11), ==, 2);
+    check_int(tr_bitfieldCountRange(&bf, 6, 11), ==, 1);
+    check_int(tr_bitfieldCountRange(&bf, 6, 7), ==, 1);
+    check_int(tr_bitfieldCountRange(&bf, 6, 6), ==, 0);
+
+    tr_bitfieldRemRange(&bf, 0, 100);
+    check_int(tr_bitfieldCountTrueBits(&bf), ==, 0);
+    tr_bitfieldSetRaw(&bf, (uint8_t[]){0x00}, 1, false);
+
+    tr_bitfieldAddRange(&bf, 3, 10);
+    check_int(tr_bitfieldCountTrueBits(&bf), ==, 7);
+    tr_bitfieldRemRange(&bf, 5, 100);
+    check(tr_bitfieldHas(&bf, 3));
+    check(tr_bitfieldHas(&bf, 4));
+    check(!tr_bitfieldHas(&bf, 5));
+    check_int(tr_bitfieldCountTrueBits(&bf), ==, 2);
+
+    return 0;
+}
+
+static int test_remrange_allocation_optimization(void) {
+    tr_bitfield bf;
+    tr_bitfieldConstruct(&bf, 100);
+
+    tr_bitfieldAddRange(&bf, 0, 8);
+    check_int(bf.alloc_count, ==, 1); // Only 1 byte needed
+
+    tr_bitfieldRemRange(&bf, 30, 70);
+    check_int(bf.alloc_count, ==, 1); // Should not allocate
+    check_int(tr_bitfieldCountTrueBits(&bf), ==, 8);
+
+    return 0;
+}
+
+static int test_setraw_unknown(void)
 {
     tr_bitfield bf;
     tr_bitfieldConstruct(&bf, 0);
 
     uint8_t const raw_bytes[2] = { 0xFF, 0x80 };
 
-    
+    // Bounded as true should be ignored with unknown length
     tr_bitfieldSetRaw(&bf, raw_bytes, 2, true);
-    
-    /* Because bit_count is 0, MIN(2, get_bytes_needed(0)) becomes 0.
-     * The bitfield should safely discard the input and remain completely empty. */
-    check_int(tr_bitfieldCountTrueBits(&bf), ==, 0);
-    check(!tr_bitfieldHas(&bf, 0));
+    // Entire raw backing bitfield should be used
+    check_int(tr_bitfieldCountTrueBits(&bf), ==, 9);
+    check(tr_bitfieldHas(&bf, 0));
+    check(tr_bitfieldHas(&bf, 7));
+    check(tr_bitfieldHas(&bf, 8));
+    check(!tr_bitfieldHas(&bf, 9));
 
     // -- test bounded = false --
     tr_bitfieldSetRaw(&bf, raw_bytes, 2, false);
@@ -590,6 +651,15 @@ static int test_setraw(void)
     {
         check(!tr_bitfieldHas(&bf, i));
     }
+
+    // Reset the bitfield back to 0.
+    tr_bitfieldSetRaw(&bf, (uint8_t[]){0x00}, 1, true);
+    check_int(tr_bitfieldCountTrueBits(&bf), ==, 0);
+    for (int i = 0; i < 2; ++i)
+    {
+        check(!tr_bitfieldHas(&bf, i));
+    }
+
 
     /* Accessing way out of bounds should still return false safely */
     check(!tr_bitfieldHas(&bf, 16));
@@ -915,7 +985,7 @@ static int test_hint_operations_with_unknown_length(void) {
     check(!tr_bitfieldHas(&bf, 30));
     check(!tr_bitfieldHas(&bf, 29));
     check(!tr_bitfieldHas(&bf, 31));
-    
+    return 0;
 }
 
 static int test_constructor_strict_hints(void)
@@ -978,7 +1048,9 @@ int main(void)
         test_exact_64bit_boundaries,
         test_setraw_short_buffer,
         test_unbounded_0_length_bitfield,
-        test_setraw,
+        test_setraw_unknown,
+        test_rangeops_unknown,
+        test_remrange_allocation_optimization,
         test_all_none_optimizations,
         test_range_all_none_optimizations,
         test_state_mutate_hinted_bitfield_unknown_length,
