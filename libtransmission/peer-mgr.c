@@ -4356,8 +4356,6 @@ static void initiateCandidateConnection(tr_peerMgr* mgr, tr_swarm* s, struct pee
 
 static void makeNewPeerConnections(struct tr_peerMgr* mgr, int pulseLimit)
 {
-    int initiated = 0;
-    bool cache_refilled = false;
     time_t const now = tr_time();
     uint64_t const now_msec = tr_time_msec();
 
@@ -4368,6 +4366,7 @@ static void makeNewPeerConnections(struct tr_peerMgr* mgr, int pulseLimit)
     {
         peerCount += tr_ptrArraySize(&tor->swarm->peers);
     }
+    
     /* leave 5% of connection slots for incoming connections -- ticket #2609 */
     int const maxCandidates = (int)(tr_sessionGetPeerLimit(mgr->session) * 0.95);
     int const available = maxCandidates - peerCount;
@@ -4375,42 +4374,36 @@ static void makeNewPeerConnections(struct tr_peerMgr* mgr, int pulseLimit)
     /* don't start any new handshakes if we're full up */
     if (available <= 0)
         return;
+        
     pulseLimit = MIN(pulseLimit, available);
 
-    while (initiated < pulseLimit)
+    // Rebuil cache if needed.
+    if (mgr->outboundCandidatesCount == 0)
     {
-        // Rebuild cache if it is empty
-        if (mgr->outboundCandidatesCount == 0)
+        int n = 0;
+        struct peer_candidate* candidates = getPeerCandidates(mgr->session, &n, OUTBOUND_CANDIDATE_CAPACITY);
+        
+        if (n == 0)
         {
-            // Call getPeerCandidates at most once per pulse
-            // since subsequent calls will return same peers.
-            // If we emptied a freshly built cache without reaching `pulseLimit`, the 
-            // remaining top peers in the swarm are un-connectable right now.
-            if (cache_refilled)
-                break;
-
-            int n = 0;
-            struct peer_candidate* candidates = getPeerCandidates(mgr->session, &n, OUTBOUND_CANDIDATE_CAPACITY);
-            cache_refilled = true;
-            
-            // No candidates available session-wide; exit entirely
-            if (n == 0)
-            {
-                if (candidates != NULL) tr_free(candidates);
-                break;
-            }
-            
-            mgr->outboundCandidatesCount = MIN(n, OUTBOUND_CANDIDATE_CAPACITY);
-            
-            // getPeerCandidates sorts descending with best candidates at end
-            for (int i = 0; i < mgr->outboundCandidatesCount; ++i)
-            {
-                memcpy(mgr->outboundCandidates[i].torrent_hash, candidates[i].tor->info.hash, SHA_DIGEST_LENGTH);
-                mgr->outboundCandidates[i].addr = candidates[i].atom->addr;
-            }
-            tr_free(candidates);
+            return; // No candidates available; yield until next pulse
         }
+        
+        mgr->outboundCandidatesCount = MIN(n, OUTBOUND_CANDIDATE_CAPACITY);
+        
+        // getPeerCandidates sorts with best candidates at end, allowing for popping
+        for (int i = 0; i < mgr->outboundCandidatesCount; ++i)
+        {
+            memcpy(mgr->outboundCandidates[i].torrent_hash, candidates[i].tor->info.hash, SHA_DIGEST_LENGTH);
+            mgr->outboundCandidates[i].addr = candidates[i].atom->addr;
+        }
+        tr_free(candidates);
+    }
 
+    // Drain until we hit quota or the cache runs dry. We may underconnect
+    // (not hit all pulseLimit requested peers) which is ok.
+    int initiated = 0;
+    while (initiated < pulseLimit && mgr->outboundCandidatesCount > 0)
+    {
         // Pop from the end of the array to get the best candidates in O(1) time
         struct cached_peer_candidate* c = &mgr->outboundCandidates[--mgr->outboundCandidatesCount];
         tr_swarm* s = getExistingSwarm(mgr, c->torrent_hash);
@@ -4419,8 +4412,6 @@ static void makeNewPeerConnections(struct tr_peerMgr* mgr, int pulseLimit)
         if (s != NULL && isTorrentEligibleForNewPeers(s->tor, now_msec))
         {
             struct peer_atom* atom = getExistingAtom(s, &c->addr);
-            
-            // Recheck the peer is still a candidate
             if (atom != NULL && isPeerCandidate(s->tor, atom, now))
             {
                 initiateCandidateConnection(mgr, s, atom);
@@ -4429,4 +4420,3 @@ static void makeNewPeerConnections(struct tr_peerMgr* mgr, int pulseLimit)
         }
     }
 }
-
