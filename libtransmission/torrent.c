@@ -1317,7 +1317,7 @@ static double getVerifyProgress(tr_torrent const* tor)
     return d;
 }
 
-tr_stat const* tr_torrentStat(tr_torrent* tor)
+static tr_stat const* tr_torrentStatUnlocked(tr_torrent* tor)
 {
     TR_ASSERT(tr_isTorrent(tor));
 
@@ -1492,6 +1492,41 @@ tr_stat const* tr_torrentStat(tr_torrent* tor)
     TR_ASSERT(s->desiredAvailable <= s->leftUntilDone);
 
     return s;
+}
+
+// TODO: This is unsafe, all users should migrate to batch version.
+tr_stat const* tr_torrentStat(tr_torrent* tor) {
+    return tr_torrentStatUnlocked(tor);
+}
+
+tr_stat const** tr_torrentStatBatch(tr_torrent* const* torrents, int n_torrents)
+{
+    tr_stat const** ret = NULL;
+
+    if (n_torrents > 0 && torrents != NULL && tr_isTorrent(torrents[0]))
+    {
+        /* All torrents belong to the same session, grab the session from the first one */
+        tr_session* session = torrents[0]->session;
+        
+        /* caller must tr_free() this later */
+        ret = tr_new(tr_stat const*, n_torrents);
+
+        tr_sessionLock(session);
+        for (int i = 0; i < n_torrents; ++i)
+        {
+            if (tr_isTorrent(torrents[i]))
+            {
+                ret[i] = tr_torrentStatUnlocked(torrents[i]);
+            }
+            else
+            {
+                ret[i] = NULL;
+            }
+        }
+        tr_sessionUnlock(session);
+    }
+
+    return ret;
 }
 
 /***

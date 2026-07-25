@@ -1900,12 +1900,25 @@ tr_stat;
 
 /** Return a pointer to an tr_stat structure with updated information
     on the torrent. This is typically called by the GUI clients every
-    second or so to get a new snapshot of the torrent's status. */
+    second or so to get a new snapshot of the torrent's status.
+    NOT THREAD SAFE. DO NOT USE FOR NEW CODE. */
 tr_stat const* tr_torrentStat(tr_torrent* torrent);
+
+/**
+ * Batch version of tr_torrentStat(). Thread-safe.
+ * 
+ * @param torrents   An array of pointers to tr_torrent
+ * @param n_torrents The number of torrents in the array
+ * @return           A dynamically allocated array of tr_stat const* pointers
+ *                   corresponding to the torrents. Caller repsonsible for
+ *                   freeing the returned array using tr_free().
+ */
+tr_stat const** tr_torrentStatBatch(tr_torrent* const* torrents, int n_torrents);
 
 /** Like tr_torrentStat(), but only recalculates the statistics if it's
     been longer than a second since they were last calculated. This can
-    reduce the CPU load if you're calling tr_torrentStat() frequently. */
+    reduce the CPU load if you're calling tr_torrentStat() frequently.
+    NOT THREAD SAFE. DO NOT USE. */
 tr_stat const* tr_torrentStatCached(tr_torrent* torrent);
 
 /** @deprecated because this should only be accessible to libtransmission.
