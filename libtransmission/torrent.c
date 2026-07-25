@@ -1621,8 +1621,10 @@ double* tr_torrentWebSpeeds_KBps(tr_torrent const* tor)
 tr_peer_stat* tr_torrentPeers(tr_torrent const* tor, int* peerCount)
 {
     TR_ASSERT(tr_isTorrent(tor));
-
-    return tr_peerMgrPeerStats(tor, peerCount);
+    tr_torrentLock(tor);
+    tr_peer_stat* stat = tr_peerMgrPeerStats(tor, peerCount);
+    tr_torrentUnlock(tor);
+    return stat;
 }
 
 void tr_torrentPeersFree(tr_peer_stat* peers, int peerCount UNUSED)
@@ -1753,7 +1755,7 @@ static void torrentStartImpl(void* vtor)
 
     TR_ASSERT(tr_isTorrent(tor));
 
-    tr_sessionLock(tor->session);
+    tr_torrentLock(tor);
 
     tr_torrentRecheckCompleteness(tor);
     torrentSetQueued(tor, false);
@@ -1774,7 +1776,7 @@ static void torrentStartImpl(void* vtor)
     tor->lpdAnnounceAt = now;
     tr_peerMgrStartTorrent(tor);
 
-    tr_sessionUnlock(tor->session);
+    tr_torrentUnlock(tor);
 }
 
 uint64_t tr_torrentGetCurrentSizeOnDisk(tr_torrent const* tor)
@@ -1945,7 +1947,7 @@ static void verifyTorrent(void* vdata)
     bool startAfter;
     struct verify_data* data = vdata;
     tr_torrent* tor = data->tor;
-    tr_sessionLock(tor->session);
+    tr_torrentLock(tor);
 
     if (tor->isDeleting)
     {
@@ -1975,7 +1977,7 @@ static void verifyTorrent(void* vdata)
     }
 
 unlock:
-    tr_sessionUnlock(tor->session);
+    tr_torrentUnlock(tor);
 }
 
 void tr_torrentVerify(tr_torrent* tor, tr_verify_done_func callback_func, void* callback_data)
@@ -2110,8 +2112,7 @@ static void tr_torrentDeleteLocalData(tr_torrent*, tr_fileFunc);
 static void removeTorrent(void* vdata)
 {
     struct remove_data* data = vdata;
-    tr_session* session = data->tor->session;
-    tr_sessionLock(session);
+    tr_torrentLock(data->tor);
 
     if (data->deleteFlag)
     {
@@ -2122,7 +2123,7 @@ static void removeTorrent(void* vdata)
     closeTorrent(data->tor);
     tr_free(data);
 
-    tr_sessionUnlock(session);
+    tr_torrentUnlock(data->tor);
 }
 
 void tr_torrentRemove(tr_torrent* tor, bool deleteFlag, tr_fileFunc deleteFunc)
