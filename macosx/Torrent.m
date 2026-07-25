@@ -191,7 +191,7 @@ bool trashDataFile(const char * filename, tr_error ** error)
         NSNumber * active;
         if (!pause && (active = history[@"Active"]) && [active boolValue])
         {
-            fStat = tr_torrentStat(fHandle);
+            [self update];
             [self startTransferNoQueue];
         }
 
@@ -1877,8 +1877,8 @@ done:
 
 - (void) completenessChange: (tr_completeness) status wasRunning: (BOOL) wasRunning
 {
-    fStat = tr_torrentStat(fHandle); //don't call update yet to avoid auto-stop
-
+    [self update]; // below notification posts are synchronous (equivalent to dispatch_sync),
+                   // ensure state is updated before
     switch (status)
     {
         case TR_SEED:
@@ -1915,29 +1915,24 @@ done:
             [[NSNotificationCenter defaultCenter] postNotificationName: @"TorrentRestartedDownloading" object: self];
             break;
     }
-
-    [self update];
     [self updateTimeMachineExclude];
 }
 
 - (void) ratioLimitHit
 {
-    fStat = tr_torrentStat(fHandle);
-
+    [self update];
     [[NSNotificationCenter defaultCenter] postNotificationName: @"TorrentFinishedSeeding" object: self];
 }
 
 - (void) idleLimitHit
 {
-    fStat = tr_torrentStat(fHandle);
-
+    [self update];
     [[NSNotificationCenter defaultCenter] postNotificationName: @"TorrentFinishedSeeding" object: self];
 }
 
 - (void) metadataRetrieved
 {
-    fStat = tr_torrentStat(fHandle);
-
+    [self update];
     [self createFileList];
 
     /* If the torrent is in no group, or the group was automatically determined based on criteria evaluated
