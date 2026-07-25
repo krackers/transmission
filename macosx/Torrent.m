@@ -302,22 +302,70 @@ bool trashDataFile(const char * filename, tr_error ** error)
 
 - (void) update
 {
-    //get previous stalled value before update
-    const BOOL wasStalled = fStat != NULL && [self isStalled];
+    [Torrent updateTorrents: @[ self ]];
+}
 
-    fStat = tr_torrentStat(fHandle);
++ (void) updateTorrents: (NSArray *) torrents
+{
+    if (torrents == nil || [torrents count] == 0)
+        return;
 
-    //make sure the "active" filter is updated when stalled-ness changes
-    if (wasStalled != [self isStalled])
-        //posting asynchronously with coalescing to prevent stack overflow on lots of torrents changing state at the same time
-        [[NSNotificationQueue defaultQueue] enqueueNotification: [NSNotification notificationWithName: @"UpdateQueue" object: self]
-                                                   postingStyle: NSPostASAP
-                                                   coalesceMask: NSNotificationCoalescingOnName
-                                                       forModes: nil];
+    NSUInteger count = [torrents count];
 
-    //when the torrent is first loaded, update the time machine exclusion
-    if (!fTimeMachineExcludeInitialized)
-        [self updateTimeMachineExclude];
+    // Prepare arrays using C allocation for performance
+    tr_torrent **handles = malloc(count * sizeof(tr_torrent *));
+    BOOL *wasStalled = malloc(count * sizeof(BOOL));
+    NSMutableArray *validTorrents = [[NSMutableArray alloc] initWithCapacity: count];
+
+    NSUInteger validCount = 0;
+    for (Torrent *torrent in torrents)
+    {
+        if (torrent != nil && torrent->fHandle != NULL)
+        {
+            handles[validCount] = torrent->fHandle;
+            wasStalled[validCount] = torrent->fStat != NULL && [torrent isStalled];
+            [validTorrents addObject: torrent];
+            validCount++;
+        }
+    }
+    
+    if (validCount == 0)
+    {
+        free(handles);
+        free(wasStalled);
+        return;
+    }
+
+    const tr_stat **stats = tr_torrentStatBatch(handles, (int)validCount);
+    if (stats == NULL) {
+    	goto done;
+    }
+
+    // Assign stats and post notifications
+    for (NSUInteger i = 0; i < validCount; i++)
+    {
+        Torrent *torrent = validTorrents[i];
+        torrent->fStat = stats[i];
+
+        //make sure the "active" filter is updated when stalled-ness changes
+        if (wasStalled[i] != [torrent isStalled])
+        {
+            //posting asynchronously with coalescing to prevent stack overflow on lots of torrents changing state at the same time
+            [[NSNotificationQueue defaultQueue] enqueueNotification: [NSNotification notificationWithName: @"UpdateQueue" object: torrent]
+                                                       postingStyle: NSPostASAP
+                                                       coalesceMask: NSNotificationCoalescingOnName
+                                                           forModes: nil];
+        }
+
+        //when the torrent is first loaded, update the time machine exclusion
+        if (!torrent->fTimeMachineExcludeInitialized)
+            [torrent updateTimeMachineExclude];
+    }
+    tr_free(stats);
+
+done:
+    free(handles);
+    free(wasStalled);
 }
 
 - (void) startTransferIgnoringQueue: (BOOL) ignoreQueue

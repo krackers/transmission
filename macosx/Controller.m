@@ -1812,10 +1812,11 @@ const NSString* kTemplateIcons[] = {
 {
     CGFloat dlRate = 0.0, ulRate = 0.0;
     BOOL anyCompleted = NO;
-    for (Torrent * torrent in fTorrents)
-    {
-        [torrent update];
+    // Batch update all torrents
+    [Torrent updateTorrents: fTorrents];
 
+    for (Torrent *torrent in fTorrents)
+    {
         //pull the upload and download speeds - most consistent by using current stats
         dlRate += [torrent downloadRate];
         ulRate += [torrent uploadRate];
@@ -3029,8 +3030,8 @@ const NSString* kTemplateIcons[] = {
             for (Torrent * torrent in fTorrents)
             {
                 [torrent setQueuePosition: i++];
-                [torrent update];
             }
+            [Torrent updateTorrents: fTorrents];
 
             //do the drag animation here so that the dragged torrents are the ones that are animated as moving, and not the torrents around them
             [fTableView beginUpdates];
@@ -4614,9 +4615,7 @@ const NSString* kTemplateIcons[] = {
 
 - (void) rpcUpdateQueue
 {
-    for (Torrent * torrent in fTorrents)
-        [torrent update];
-
+    [Torrent updateTorrents: fTorrents];
     NSSortDescriptor * descriptor = [NSSortDescriptor sortDescriptorWithKey: @"queuePosition" ascending: YES];
     NSArray * descriptors = @[descriptor];
     [fTorrents sortUsingDescriptors: descriptors];

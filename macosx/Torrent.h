@@ -83,6 +83,9 @@ typedef enum {
 - (NSIndexSet *) previousFinishedPieces;
 - (void) setPreviousFinishedPieces: (NSIndexSet *) indexes;
 
+// Updates one or more torrents by refreshing their libtransmission stats.
+// Prefer using this batch method when updating many torrents at once.
++ (void) updateTorrents: (NSArray *) torrents;
 - (void) update;
 
 - (void) startTransferIgnoringQueue: (BOOL) ignoreQueue;
