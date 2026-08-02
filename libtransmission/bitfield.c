@@ -306,7 +306,7 @@ static void tr_bitfieldIncTrueCount(tr_bitfield* b, size_t i)
 static void tr_bitfieldDecTrueCount(tr_bitfield* b, size_t i)
 {
     TR_ASSERT(b->bit_count == 0 || i <= b->bit_count);
-    TR_ASSERT(b->bit_count == 0 || b->true_count >= i);
+    TR_ASSERT(b->true_count >= i);
 
     tr_bitfieldSetTrueCount(b, b->true_count - i);
 }
@@ -350,6 +350,10 @@ void tr_bitfieldSetHasAll(tr_bitfield* b)
 
 void tr_bitfieldSetFromBitfield(tr_bitfield* b, tr_bitfield const* src)
 {
+    CHECK(b->bit_count == 0 || src->bit_count == b->bit_count);
+    if (b == src)
+        return;
+
     if (tr_bitfieldHasAll(src))
     {
         tr_bitfieldSetHasAll(b);
@@ -360,7 +364,7 @@ void tr_bitfieldSetFromBitfield(tr_bitfield* b, tr_bitfield const* src)
     }
     else
     {
-        tr_bitfieldSetRaw(b, src->bits, src->alloc_count, true);
+        tr_bitfieldSetRaw(b, src->bits, src->alloc_count, /*bounded=*/true);
     }
 }
 

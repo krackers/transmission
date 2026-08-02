@@ -472,18 +472,9 @@ static int fuzz_add_rem_ranges(void)
     /* Fuzz 100 random Add/Rem operations */
     for (int step = 0; step < 100; ++step)
     {
+        // Deliberately allow invalid ranges here
         int begin = tr_rand_int_weak(bitCount);
         int end = tr_rand_int_weak(bitCount);
-        
-        if (begin > end) 
-        {
-            int tmp = begin; begin = end; end = tmp;
-        }
-        else if (begin == end)
-        {
-            end = MIN(begin + 1, bitCount);
-        }
-
         bool is_add = tr_rand_int_weak(2) == 0;
 
         if (is_add)
@@ -560,6 +551,10 @@ static int test_unbounded_0_length_bitfield(void)
     
     /* SetFromFlags frees the old array, so the old 500th bit is wiped */
     check(!tr_bitfieldHas(&bf, 500));
+
+    tr_bitfieldSetHasAll(&bf);
+    // Counting # of set bits can only return 0 for a unknown length have-all bitfield.
+    check_int(tr_bitfieldCountTrueBits(&bf), ==, 0);
 
     /* NOTE: tr_bitfieldGetRaw(&bf, &byte_count) is intentionally omitted. 
      * Calling it with bit_count == 0 hits a TR_ASSERT and will crash the test runner. */
@@ -1035,6 +1030,62 @@ static int test_set_true_count_compression(void)
     return 0;
 }
 
+static int test_self_assignment(void) {
+    tr_bitfield bf;
+    tr_bitfieldConstruct(&bf, 16);
+    tr_bitfieldAdd(&bf, 3);
+    
+    tr_bitfieldSetFromBitfield(&bf, &bf);
+    check(tr_bitfieldHas(&bf, 3));
+    
+    tr_bitfieldDestruct(&bf);
+    return 0;
+}
+
+
+static int test_unknown_bitfield_initialization(void) {
+    // Test static construction
+    tr_bitfield bf = TR_BITFIELD_INIT;
+    // Should be in a true limbo state, neither hinted as haveAll or haveNone
+    check(!tr_bitfieldHasNone(&bf));
+    check(!tr_bitfieldHasAll(&bf));
+    // Operations should still work
+    check(!tr_bitfieldHas(&bf, 0));
+    tr_bitfieldRem(&bf, 5);
+    tr_bitfieldRemRange(&bf, 5, 10);
+    // Should still be empty
+    check(tr_bitfieldHasNone(&bf));
+    check(!tr_bitfieldHasAll(&bf));
+
+    // Test dynamic construction
+    tr_bitfield bf2;
+    tr_bitfieldConstruct(&bf2, 0);
+    check(tr_bitfieldHasNone(&bf2));
+    check(!tr_bitfieldHasAll(&bf2));
+
+    // Ensure that has none gets cleared and set as needed
+    tr_bitfieldAdd(&bf2, 5);
+    check(!tr_bitfieldHasNone(&bf2));
+    tr_bitfieldRem(&bf2, 5);
+    check(tr_bitfieldHasNone(&bf2));
+}
+
+static int test_zero_length_copy(void) {
+    tr_bitfield bf;
+    tr_bitfieldConstruct(&bf, 10);
+    // Ensure it's non-empty
+    tr_bitfieldAdd(&bf, 1);
+    check(tr_bitfieldHas(&bf, 1));
+
+    tr_bitfieldSetFromFlags(&bf, (bool[]){}, 0);
+    check(tr_bitfieldHasNone(&bf));
+    check_int(tr_bitfieldCountTrueBits(&bf), ==, 0);
+
+    // Ensure it's non-empty again
+    tr_bitfieldAdd(&bf, 1);
+    check(tr_bitfieldHas(&bf, 1));    
+}
+
 int main(void)
 {
     testFunc const tests[] =
@@ -1058,7 +1109,10 @@ int main(void)
         test_bulk_operations_clear_hints,
         test_constructor_strict_hints,
         test_set_true_count_compression,
-        test_hint_operations_with_unknown_length
+        test_hint_operations_with_unknown_length,
+        test_self_assignment,
+        test_unknown_bitfield_initialization,
+        test_zero_length_copy
     };
 
     int ret = runTests(tests, NUM_TESTS(tests));

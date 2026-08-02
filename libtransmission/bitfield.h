@@ -116,10 +116,13 @@ void tr_bitfieldRemRange(tr_bitfield*, size_t begin, size_t end);
 ****  life cycle
 ***/
 
+/**
+Initializes a bitfield as an unknown-length empty bitfield.
+*/
 extern tr_bitfield const TR_BITFIELD_INIT;
 
 /**
- Construct a bitfield tracking n bits.
+ Construct a bitfield tracking n bits. Bitfield starts out all empty.
  NOTE: bit_count can be 0 to indicate that the length is undefined.
  Special behavior applies for such bitfields, see rest of comments.
 */
@@ -137,10 +140,16 @@ static inline void tr_bitfieldDestruct(tr_bitfield* b)
 /**
  Set bits [0, n) of the bitfield based on a boolean array of size n.
  Other bits are reset to 0.
- WARNING: n > current bit_count is allowed only if the bitfield is unknown length
+ WARNING: n must be <= current bit_count, unless bitfield is unknown length
+          in which case it expands.
 */
 void tr_bitfieldSetFromFlags(tr_bitfield*, bool const* bytes, size_t n);
 
+/**
+Copies the contents of src bitfield into dest b. 
+WARNING: Either dest b must be of unknown length, or dest and src must have matching length
+         (bit_count): both defined and equal, or both unknown.
+*/
 void tr_bitfieldSetFromBitfield(tr_bitfield*, tr_bitfield const*);
 
 /**
@@ -148,7 +157,7 @@ void tr_bitfieldSetFromBitfield(tr_bitfield*, tr_bitfield const*);
  Other bits are reset to 0.
 
  If bounded is true, the upper bound is capped to at most the current bit count.
- Passing bounded is invalid (and silently ignored) for unknown length arrays.
+ Passing bounded is silently ignored for unknown length arrays (which have no upper bound).
  
  WARNING: If bounded is false, the caller is responsible for ensuring that the
           bitfield is either of unknown length (bit_count == 0) or that the number
@@ -179,6 +188,10 @@ void* tr_bitfieldGetRaw(tr_bitfield const* b, size_t* byte_count);
 */
 size_t tr_bitfieldCountRange(tr_bitfield const*, size_t begin, size_t end);
 
+/**
+Return the total number of set bits in the bitfield.
+WARNING: A unknown length array marked as HaveAll returns 0. 
+*/
 size_t tr_bitfieldCountTrueBits(tr_bitfield const* b);
 
 // Nit: checking b->bit_count != 0 is likely redundant
