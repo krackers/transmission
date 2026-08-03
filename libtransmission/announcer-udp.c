@@ -510,7 +510,7 @@ static void tau_tracker_on_dns(int errcode, struct evutil_addrinfo* addr, void* 
 
     if (errcode != 0)
     {
-        tracker->addr_expiration_time = tr_time() + 60 * 2; /* 2 minutes */
+        tracker->addr_expiration_time = tr_time() + 60 * 5; /* 5 minutes */
         char* errmsg = tr_strdup_printf(_("DNS Lookup failed: %s"), evutil_gai_strerror(errcode));
         dbgmsg(tracker->key, "%s", errmsg);
         tau_tracker_fail_all(tracker, false, false, errmsg);
