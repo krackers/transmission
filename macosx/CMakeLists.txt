@@ -86,7 +86,6 @@ set(${PROJECT_NAME}_SOURCES
     PeerProgressIndicatorCell.m
     PeerTableView.m
     PiecesView.m
-    PortChecker.m
     PredicateEditorRowTemplateAny.m
     PrefsController.m
     PrefsWindow.m
@@ -158,7 +157,6 @@ set(${PROJECT_NAME}_HEADERS
     PeerProgressIndicatorCell.h
     PeerTableView.h
     PiecesView.h
-    PortChecker.h
     PredicateEditorRowTemplateAny.h
     PrefsController.h
     PrefsWindow.h

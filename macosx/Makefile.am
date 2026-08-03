@@ -129,8 +129,6 @@ EXTRA_DIST = \
     PeerTableView.m \
     PiecesView.h \
     PiecesView.m \
-    PortChecker.h \
-    PortChecker.m \
     PredicateEditorRowTemplateAny.h \
     PredicateEditorRowTemplateAny.m \
     PrefsController.h \

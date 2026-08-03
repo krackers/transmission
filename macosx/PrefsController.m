@@ -33,7 +33,6 @@
 #import "BlocklistDownloaderViewController.h"
 #import "BlocklistScheduler.h"
 #import "Controller.h"
-#import "PortChecker.h"
 #import "BonjourController.h"
 #import "NSApplicationAdditions.h"
 #import "NSStringAdditions.h"
@@ -60,9 +59,9 @@
 @interface PrefsController (Private)
 
 - (void) setPrefView: (id) sender;
-
 - (void) setKeychainPassword: (const char *) password forService: (const char *) service username: (const char *) username;
-
+- (void) startPortProbe;
+- (void) portCheckCompletedForPort: (int) port isConnected: (BOOL) isConnected isOpen: (BOOL) isOpen;
 @end
 
 @implementation PrefsController
@@ -144,10 +143,7 @@
     [[NSNotificationCenter defaultCenter] removeObserver: self];
 
     [fPortStatusTimer invalidate];
-    if (fPortChecker)
-    {
-        [fPortChecker cancelProbe];
-    }
+    [NSObject cancelPreviousPerformRequestsWithTarget: self selector: @selector(startPortProbe) object: nil];
 }
 
 - (void) awakeFromNib
@@ -379,37 +375,62 @@
         [fPortStatusImage setImage: nil];
         [fPortStatusProgress startAnimation: self];
 
-        if (fPortChecker)
-        {
-            [fPortChecker cancelProbe];
-        }
+        [NSObject cancelPreviousPerformRequestsWithTarget: self selector: @selector(startPortProbe) object: nil];
+
         BOOL delay = natStatusChanged || tr_sessionIsPortForwardingEnabled(fHandle);
-        fPortChecker = [[PortChecker alloc] initForPort: fPeerPort delay: delay withDelegate: self];
+        if (delay)
+            [self performSelector: @selector(startPortProbe) withObject: nil afterDelay: 3.0];
+        else
+            [self startPortProbe];
     }
 }
 
-- (void) portCheckerDidFinishProbing: (PortChecker *) portChecker
+// Global C callback function that libtransmission will hit once tr_webRun completes
+static void portTestedCallback(tr_session * session, bool is_connected, bool is_open, long response_code, void * user_data)
 {
+    int const port = (int)(intptr_t)user_data;
+    
+    dispatch_async(dispatch_get_main_queue(), ^{
+        PrefsController * prefs = [(Controller *)[NSApp delegate] prefsController];
+        if (prefs) {
+            [prefs portCheckCompletedForPort: port isConnected: is_connected isOpen: is_open];
+        }
+    });
+}
+
+- (void) startPortProbe
+{
+    // Cast the integer port we're checking directly to a pointer to satisfy type checking.
+    // Note that this isn't a real pointer, we're just re-using the 64-bits to hold our port.
+    tr_sessionTestPort(fHandle, portTestedCallback, (void *)(intptr_t)fPeerPort);
+}
+
+- (void) portCheckCompletedForPort: (int) port isConnected: (BOOL) isConnected isOpen: (BOOL) isOpen
+{
+    // Ignore stale web responses if the user changed the port again before this callback finished
+    if (fPeerPort != port)
+        return;
+
     [fPortStatusProgress stopAnimation: self];
-    switch ([fPortChecker status])
+    
+    if (isConnected)
     {
-        case PORT_STATUS_OPEN:
+        if (isOpen)
+        {
             [fPortStatusField setStringValue: NSLocalizedString(@"Port is open", "Preferences -> Network -> port status")];
             [fPortStatusImage setImage: [NSImage imageNamed: NSImageNameStatusAvailable]];
-            break;
-        case PORT_STATUS_CLOSED:
+        }
+        else
+        {
             [fPortStatusField setStringValue: NSLocalizedString(@"Port is closed", "Preferences -> Network -> port status")];
             [fPortStatusImage setImage: [NSImage imageNamed: NSImageNameStatusUnavailable]];
-            break;
-        case PORT_STATUS_ERROR:
-            [fPortStatusField setStringValue: NSLocalizedString(@"Port check site is down", "Preferences -> Network -> port status")];
-            [fPortStatusImage setImage: [NSImage imageNamed: NSImageNameStatusPartiallyAvailable]];
-            break;
-        default:
-            NSAssert1(NO, @"Port checker returned invalid status: %d", [fPortChecker status]);
-            break;
+        }
     }
-    fPortChecker = nil;
+    else
+    {
+        [fPortStatusField setStringValue: NSLocalizedString(@"Port check site is down", "Preferences -> Network -> port status")];
+        [fPortStatusImage setImage: [NSImage imageNamed: NSImageNameStatusPartiallyAvailable]];
+    }
 }
 
 - (NSArray *) sounds

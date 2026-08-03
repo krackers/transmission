@@ -24,8 +24,6 @@
 
 #include <libtransmission/transmission.h>
 
-@class PortChecker;
-
 @interface PrefsController : NSWindowController <NSToolbarDelegate>
 {
     tr_session * fHandle;
@@ -52,7 +50,6 @@
                         * fBlocklistURLField, * fBlocklistMessageField, * fBlocklistDateField;
     IBOutlet NSButton * fBlocklistButton;
 
-    PortChecker * fPortChecker;
     IBOutlet NSTextField * fPortField, * fPortStatusField;
     IBOutlet NSButton * fNatCheck;
     IBOutlet NSImageView * fPortStatusImage;
@@ -76,7 +73,6 @@
 - (void) setRandomPortOnStart: (id) sender;
 - (void) setNat: (id) sender;
 - (void) updatePortStatus;
-- (void) portCheckerDidFinishProbing: (PortChecker *) portChecker;
 
 - (NSArray *) sounds;
 - (void) setSound: (id) sender;
