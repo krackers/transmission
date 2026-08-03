@@ -1600,7 +1600,7 @@ static void portTestInEventThread(void * user_data)
     int const port = tr_sessionGetPeerPort(req->session);
     char* url = tr_strdup_printf("https://portcheck.transmissionbt.com/%d", port);
 
-    tr_webRun(req->session, url, portTestedCb, req);
+    tr_webRunWithIpProto(req->session, url, portTestedCb, req, TR_WEB_IP_PROTO_V4);
     tr_free(url);
 }
 
