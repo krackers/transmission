@@ -1227,7 +1227,7 @@ tr_stat const* tr_torrentStatCached(tr_torrent* tor)
 {
     time_t const now = tr_time();
 
-    return (tr_isTorrent(tor) && now == tor->lastStatTime) ? &tor->stats : tr_torrentStat(tor);
+    return (tr_isTorrent(tor) && tor->stats != NULL && now == tor->lastStatTime) ? tor->stats : tr_torrentStat(tor);
 }
 
 void tr_torrentSetVerifyState(tr_torrent* tor, tr_verify_state state)
@@ -1317,13 +1317,12 @@ static double getVerifyProgress(tr_torrent const* tor)
     return d;
 }
 
-static tr_stat const* tr_torrentStatUnlocked(tr_torrent* tor)
+static void tr_torrentStatUnlocked(tr_torrent* tor, tr_stat* s)
 {
     TR_ASSERT(tr_isTorrent(tor));
 
     uint64_t const now = tr_time_msec();
 
-    tr_stat* s;
     uint64_t seedRatioBytesLeft;
     uint64_t seedRatioBytesGoal;
     bool seedRatioApplies;
@@ -1331,8 +1330,6 @@ static tr_stat const* tr_torrentStatUnlocked(tr_torrent* tor)
     unsigned int pieceUploadSpeed_Bps;
     unsigned int pieceDownloadSpeed_Bps;
     struct tr_swarm_stats swarm_stats;
-
-    tor->lastStatTime = tr_time();
 
     if (tor->swarm != NULL)
     {
@@ -1343,7 +1340,6 @@ static tr_stat const* tr_torrentStatUnlocked(tr_torrent* tor)
         swarm_stats = TR_SWARM_STATS_INIT;
     }
 
-    s = &tor->stats;
     s->id = tor->uniqueId;
     s->activity = tr_torrentGetActivity(tor);
     s->error = tor->error;
@@ -1490,13 +1486,17 @@ static tr_stat const* tr_torrentStatUnlocked(tr_torrent* tor)
     TR_ASSERT(s->sizeWhenDone <= tor->info.totalSize);
     TR_ASSERT(s->leftUntilDone <= s->sizeWhenDone);
     TR_ASSERT(s->desiredAvailable <= s->leftUntilDone);
-
-    return s;
 }
 
 // TODO: This is unsafe, all users should migrate to batch version.
 tr_stat const* tr_torrentStat(tr_torrent* tor) {
-    return tr_torrentStatUnlocked(tor);
+    if (tor->stats == NULL)
+        tor->stats = tr_new0(tr_stat, 1);
+
+    tr_torrentStatUnlocked(tor, tor->stats);
+    tor->lastStatTime = tr_time();
+
+    return tor->stats;
 }
 
 tr_stat const** tr_torrentStatBatch(tr_torrent* const* torrents, int n_torrents)
@@ -1516,7 +1516,13 @@ tr_stat const** tr_torrentStatBatch(tr_torrent* const* torrents, int n_torrents)
         {
             if (tr_isTorrent(torrents[i]))
             {
-                ret[i] = tr_torrentStatUnlocked(torrents[i]);
+                if (torrents[i]->stats == NULL)
+                {
+                    torrents[i]->stats = tr_new0(tr_stat, 1);
+                }
+                tr_torrentStatUnlocked(torrents[i], torrents[i]->stats);
+                torrents[i]->lastStatTime = tr_time();
+                ret[i] = torrents[i]->stats;
             }
             else
             {
@@ -1735,6 +1741,8 @@ static void freeTorrent(tr_torrent* tor)
 
     tr_bandwidthDestruct(&tor->bandwidth);
     tr_ptrArrayDestruct(&tor->labels, tr_free);
+
+    tr_free(tor->stats);
 
     tr_metainfoFree(inf);
     memset(tor, ~0, sizeof(tr_torrent));

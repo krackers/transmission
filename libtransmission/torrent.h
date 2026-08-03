@@ -234,7 +234,7 @@ struct tr_torrent
     tr_verify_state verifyState;
 
     time_t lastStatTime;
-    tr_stat stats;
+    tr_stat *stats;
 
     tr_torrent* next;
 
