@@ -218,16 +218,16 @@ struct tr_torrent
     void* queue_started_user_data;
     void (* queue_started_callback)(tr_torrent*, void* queue_started_user_data);
 
-    bool isRunning;
-    bool isStopping;
-    bool isDeleting;
-    bool startAfterVerify;
-    bool isDirty;
-    bool isQueued;
+    bool isRunning: 1;
+    bool isStopping: 1;
+    bool isDeleting: 1;
+    bool startAfterVerify: 1;
+    bool isDirty: 1;
+    bool isQueued: 1;
 
-    bool magnetVerify;
+    bool magnetVerify: 1;
 
-    bool infoDictOffsetIsCached;
+    bool infoDictOffsetIsCached: 1;
 
     uint16_t maxConnectedPeers;
 
