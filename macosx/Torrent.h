@@ -38,7 +38,7 @@ typedef enum {
 {
     tr_torrent * fHandle;
     const tr_info * fInfo;
-    const tr_stat * fStat;
+    const tr_stat fStat;
 
     NSUserDefaults * fDefaults;
 

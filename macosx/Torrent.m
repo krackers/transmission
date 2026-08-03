@@ -336,7 +336,7 @@ bool trashDataFile(const char * filename, tr_error ** error)
         return;
     }
 
-    const tr_stat **stats = tr_torrentStatBatch(handles, (int)validCount);
+    const tr_stat *stats = tr_torrentStatBatch(handles, (int)validCount);
     if (stats == NULL) {
     	goto done;
     }
@@ -413,7 +413,7 @@ done:
 
 - (NSInteger) queuePosition
 {
-    return fStat->queuePosition;
+    return fStat.queuePosition;
 }
 
 - (void) setQueuePosition: (NSUInteger) index
@@ -449,7 +449,7 @@ done:
 
 - (CGFloat) ratio
 {
-    return fStat->ratio;
+    return fStat.ratio;
 }
 
 - (tr_ratiolimit) ratioSetting
@@ -476,7 +476,7 @@ done:
 
 - (CGFloat) progressStopRatio
 {
-    return fStat->seedRatioPercentDone;
+    return fStat.seedRatioPercentDone;
 }
 
 - (tr_idlelimit) idleSetting
@@ -544,7 +544,7 @@ done:
 }
 - (BOOL) waitingToStart
 {
-    return fStat->activity == TR_STATUS_DOWNLOAD_WAIT || fStat->activity == TR_STATUS_SEED_WAIT;
+    return fStat.activity == TR_STATUS_DOWNLOAD_WAIT || fStat.activity == TR_STATUS_SEED_WAIT;
 }
 
 - (tr_priority_t) priority
@@ -704,7 +704,7 @@ done:
 
 - (uint64_t) sizeLeft
 {
-    return fStat->leftUntilDone;
+    return fStat.leftUntilDone;
 }
 
 - (NSMutableArray *) allTrackerStats
@@ -899,12 +899,12 @@ done:
 
 - (CGFloat) progress
 {
-    return fStat->percentComplete;
+    return fStat.percentComplete;
 }
 
 - (CGFloat) progressDone
 {
-    return fStat->percentDone;
+    return fStat.percentDone;
 }
 
 - (CGFloat) progressLeft
@@ -917,32 +917,32 @@ done:
 
 - (CGFloat) checkingProgress
 {
-    return fStat->recheckProgress;
+    return fStat.recheckProgress;
 }
 
 - (CGFloat) availableDesired
 {
-    return (CGFloat)fStat->desiredAvailable / [self sizeLeft];
+    return (CGFloat)fStat.desiredAvailable / [self sizeLeft];
 }
 
 - (BOOL) isActive
 {
-    return fStat->activity != TR_STATUS_STOPPED && fStat->activity != TR_STATUS_DOWNLOAD_WAIT && fStat->activity != TR_STATUS_SEED_WAIT;
+    return fStat.activity != TR_STATUS_STOPPED && fStat.activity != TR_STATUS_DOWNLOAD_WAIT && fStat.activity != TR_STATUS_SEED_WAIT;
 }
 
 - (BOOL) isSeeding
 {
-    return fStat->activity == TR_STATUS_SEED;
+    return fStat.activity == TR_STATUS_SEED;
 }
 
 - (BOOL) isChecking
 {
-    return fStat->activity == TR_STATUS_CHECK || fStat->activity == TR_STATUS_CHECK_WAIT;
+    return fStat.activity == TR_STATUS_CHECK || fStat.activity == TR_STATUS_CHECK_WAIT;
 }
 
 - (BOOL) isCheckingWaiting
 {
-    return fStat->activity == TR_STATUS_CHECK_WAIT;
+    return fStat.activity == TR_STATUS_CHECK_WAIT;
 }
 
 - (BOOL) allDownloaded
@@ -957,17 +957,17 @@ done:
 
 - (BOOL) isFinishedSeeding
 {
-    return fStat->finished;
+    return fStat.finished;
 }
 
 - (BOOL) isError
 {
-    return fStat->error == TR_STAT_LOCAL_ERROR;
+    return fStat.error == TR_STAT_LOCAL_ERROR;
 }
 
 - (BOOL) isAnyErrorOrWarning
 {
-    return fStat->error != TR_STAT_OK;
+    return fStat.error != TR_STAT_OK;
 }
 
 - (NSString *) errorMessage
@@ -976,8 +976,8 @@ done:
         return @"";
 
     NSString * error;
-    if (!(error = @(fStat->errorString))
-        && !(error = [NSString stringWithCString: fStat->errorString encoding: NSISOLatin1StringEncoding]))
+    if (!(error = @(fStat.errorString))
+        && !(error = [NSString stringWithCString: fStat.errorString encoding: NSISOLatin1StringEncoding]))
         error = [NSString stringWithFormat: @"(%@)", NSLocalizedString(@"unreadable error", "Torrent -> error string unreadable")];
 
     //libtransmission uses "Set Location", Mac client uses "Move data file to..." - very hacky!
@@ -1055,9 +1055,9 @@ done:
 {
     if ([self isMagnet])
     {
-        NSString * progressString = fStat->metadataPercentComplete > 0.0
+        NSString * progressString = fStat.metadataPercentComplete > 0.0
                     ? [NSString stringWithFormat: NSLocalizedString(@"%@ of torrent metadata retrieved",
-                        "Torrent -> progress string"), [NSString percentString: fStat->metadataPercentComplete longDecimals: YES]]
+                        "Torrent -> progress string"), [NSString percentString: fStat.metadataPercentComplete longDecimals: YES]]
                     : NSLocalizedString(@"torrent metadata needed", "Torrent -> progress string");
 
         return [NSString stringWithFormat: @"%@ - %@", NSLocalizedString(@"Magnetized transfer", "Torrent -> progress string"),
@@ -1120,7 +1120,7 @@ done:
 
     if ([self isAnyErrorOrWarning])
     {
-        switch (fStat->error)
+        switch (fStat.error)
         {
             case TR_STAT_LOCAL_ERROR: string = NSLocalizedString(@"Error", "Torrent -> status string"); break;
             case TR_STAT_TRACKER_ERROR: string = NSLocalizedString(@"Tracker returned error", "Torrent -> status string"); break;
@@ -1134,7 +1134,7 @@ done:
     }
     else
     {
-        switch (fStat->activity)
+        switch (fStat.activity)
         {
             case TR_STATUS_STOPPED:
                 if ([self isFinishedSeeding])
@@ -1169,7 +1169,7 @@ done:
                     string = [NSString stringWithFormat: NSLocalizedString(@"Downloading from %d of 1 peer",
                                                     "Torrent -> status string"), [self peersSendingToUs]];
 
-                const NSInteger webSeedCount = fStat->webseedsSendingToUs;
+                const NSInteger webSeedCount = fStat.webseedsSendingToUs;
                 if (webSeedCount > 0)
                 {
                     NSString * webSeedString;
@@ -1200,7 +1200,7 @@ done:
     //append even if error
     if ([self isActive] && ![self isChecking])
     {
-        if (fStat->activity == TR_STATUS_DOWNLOAD)
+        if (fStat.activity == TR_STATUS_DOWNLOAD)
             string = [string stringByAppendingFormat: @" - %@: %@, %@: %@",
                         NSLocalizedString(@"DL", "Torrent -> status string"), [NSString stringForSpeed: [self downloadRate]],
                         NSLocalizedString(@"UL", "Torrent -> status string"), [NSString stringForSpeed: [self uploadRate]]];
@@ -1216,7 +1216,7 @@ done:
 {
     NSString * string;
 
-    switch (fStat->activity)
+    switch (fStat.activity)
     {
         case TR_STATUS_STOPPED:
             if ([self isFinishedSeeding])
@@ -1268,7 +1268,7 @@ done:
 
 - (NSString *) stateString
 {
-    switch (fStat->activity)
+    switch (fStat.activity)
     {
         case TR_STATUS_STOPPED:
         case TR_STATUS_DOWNLOAD_WAIT:
@@ -1279,7 +1279,7 @@ done:
             NSString * extra = nil;
             if ([self waitingToStart])
             {
-                extra = fStat->activity == TR_STATUS_DOWNLOAD_WAIT
+                extra = fStat.activity == TR_STATUS_DOWNLOAD_WAIT
                         ? NSLocalizedString(@"Waiting to download", "Torrent -> status string")
                         : NSLocalizedString(@"Waiting to seed", "Torrent -> status string");
             }
@@ -1308,62 +1308,62 @@ done:
 
 - (NSInteger) totalPeersConnected
 {
-    return fStat->peersConnected;
+    return fStat.peersConnected;
 }
 
 - (NSInteger) totalPeersTracker
 {
-    return fStat->peersFrom[TR_PEER_FROM_TRACKER];
+    return fStat.peersFrom[TR_PEER_FROM_TRACKER];
 }
 
 - (NSInteger) totalPeersIncoming
 {
-    return fStat->peersFrom[TR_PEER_FROM_INCOMING];
+    return fStat.peersFrom[TR_PEER_FROM_INCOMING];
 }
 
 - (NSInteger) totalPeersCache
 {
-    return fStat->peersFrom[TR_PEER_FROM_RESUME];
+    return fStat.peersFrom[TR_PEER_FROM_RESUME];
 }
 
 - (NSInteger) totalPeersPex
 {
-    return fStat->peersFrom[TR_PEER_FROM_PEX];
+    return fStat.peersFrom[TR_PEER_FROM_PEX];
 }
 
 - (NSInteger) totalPeersDHT
 {
-    return fStat->peersFrom[TR_PEER_FROM_DHT];
+    return fStat.peersFrom[TR_PEER_FROM_DHT];
 }
 
 - (NSInteger) totalPeersLocal
 {
-    return fStat->peersFrom[TR_PEER_FROM_LPD];
+    return fStat.peersFrom[TR_PEER_FROM_LPD];
 }
 
 - (NSInteger) totalPeersLTEP
 {
-    return fStat->peersFrom[TR_PEER_FROM_LTEP];
+    return fStat.peersFrom[TR_PEER_FROM_LTEP];
 }
 
 - (NSInteger) peersSendingToUs
 {
-    return fStat->peersSendingToUs;
+    return fStat.peersSendingToUs;
 }
 
 - (NSInteger) peersGettingFromUs
 {
-    return fStat->peersGettingFromUs;
+    return fStat.peersGettingFromUs;
 }
 
 - (CGFloat) downloadRate
 {
-    return fStat->pieceDownloadSpeed_KBps;
+    return fStat.pieceDownloadSpeed_KBps;
 }
 
 - (CGFloat) uploadRate
 {
-    return fStat->pieceUploadSpeed_KBps;
+    return fStat.pieceUploadSpeed_KBps;
 }
 
 - (CGFloat) totalRate
@@ -1373,32 +1373,32 @@ done:
 
 - (uint64_t) haveVerified
 {
-    return fStat->haveValid;
+    return fStat.haveValid;
 }
 
 - (uint64_t) haveTotal
 {
-    return [self haveVerified] + fStat->haveUnchecked;
+    return [self haveVerified] + fStat.haveUnchecked;
 }
 
 - (uint64_t) totalSizeSelected
 {
-    return fStat->sizeWhenDone;
+    return fStat.sizeWhenDone;
 }
 
 - (uint64_t) downloadedTotal
 {
-    return fStat->downloadedEver;
+    return fStat.downloadedEver;
 }
 
 - (uint64_t) uploadedTotal
 {
-    return fStat->uploadedEver;
+    return fStat.uploadedEver;
 }
 
 - (uint64_t) failedHash
 {
-    return fStat->corruptEver;
+    return fStat.corruptEver;
 }
 
 - (NSInteger) groupValue
@@ -1591,19 +1591,19 @@ done:
 
 - (NSDate *) dateAdded
 {
-    const time_t date = fStat->addedDate;
+    const time_t date = fStat.addedDate;
     return [NSDate dateWithTimeIntervalSince1970: date];
 }
 
 - (NSDate *) dateCompleted
 {
-    const time_t date = fStat->doneDate;
+    const time_t date = fStat.doneDate;
     return date != 0 ? [NSDate dateWithTimeIntervalSince1970: date] : nil;
 }
 
 - (NSDate *) dateActivity
 {
-    const time_t date = fStat->activityDate;
+    const time_t date = fStat.activityDate;
     return date != 0 ? [NSDate dateWithTimeIntervalSince1970: date] : nil;
 }
 
@@ -1615,25 +1615,25 @@ done:
 
 - (NSInteger) secondsDownloading
 {
-    return fStat->secondsDownloading;
+    return fStat.secondsDownloading;
 }
 
 - (NSInteger) secondsSeeding
 {
-    return fStat->secondsSeeding;
+    return fStat.secondsSeeding;
 }
 
 - (NSInteger) stalledMinutes
 {
-    if (fStat->idleSecs == -1)
+    if (fStat.idleSecs == -1)
         return -1;
 
-    return fStat->idleSecs / 60;
+    return fStat.idleSecs / 60;
 }
 
 - (BOOL) isStalled
 {
-    return fStat->isStalled;
+    return fStat.isStalled;
 }
 
 - (void) updateTimeMachineExclude
@@ -2000,7 +2000,7 @@ done:
 
 - (BOOL) shouldShowEta
 {
-    if (fStat->activity == TR_STATUS_DOWNLOAD)
+    if (fStat.activity == TR_STATUS_DOWNLOAD)
         return YES;
     else if ([self isSeeding])
     {
@@ -2009,7 +2009,7 @@ done:
             return YES;
 
         //idle: show only if remaining time is less than cap
-        if (fStat->etaIdle != TR_ETA_NOT_AVAIL && fStat->etaIdle < ETA_IDLE_DISPLAY_SEC)
+        if (fStat.etaIdle != TR_ETA_NOT_AVAIL && fStat.etaIdle < ETA_IDLE_DISPLAY_SEC)
             return YES;
     }
 
@@ -2021,14 +2021,14 @@ done:
     NSInteger eta;
     BOOL fromIdle;
     //don't check for both, since if there's a regular ETA, the torrent isn't idle so it's meaningless
-    if (fStat->eta != TR_ETA_NOT_AVAIL && fStat->eta != TR_ETA_UNKNOWN)
+    if (fStat.eta != TR_ETA_NOT_AVAIL && fStat.eta != TR_ETA_UNKNOWN)
     {
-        eta = fStat->eta;
+        eta = fStat.eta;
         fromIdle = NO;
     }
-    else if (fStat->etaIdle != TR_ETA_NOT_AVAIL && fStat->etaIdle < ETA_IDLE_DISPLAY_SEC)
+    else if (fStat.etaIdle != TR_ETA_NOT_AVAIL && fStat.etaIdle < ETA_IDLE_DISPLAY_SEC)
     {
-        eta = fStat->etaIdle;
+        eta = fStat.etaIdle;
         fromIdle = YES;
     }
     else

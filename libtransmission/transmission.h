@@ -1922,11 +1922,11 @@ tr_stat const* tr_torrentStat(tr_torrent* torrent);
  * 
  * @param torrents   An array of pointers to tr_torrent
  * @param n_torrents The number of torrents in the array
- * @return           A dynamically allocated array of tr_stat const* pointers
- *                   corresponding to the torrents. Caller repsonsible for
- *                   freeing the returned array using tr_free().
+ * @return           A dynamically allocated array of tr_stat struct
+ *                   corresponding to snapshot of torrent state. 
+ *                   Caller repsonsible for freeing the returned array using tr_free().
  */
-tr_stat const** tr_torrentStatBatch(tr_torrent* const* torrents, int n_torrents);
+tr_stat const* tr_torrentStatBatch(tr_torrent* const* torrents, int n_torrents);
 
 /** Like tr_torrentStat(), but only recalculates the statistics if it's
     been longer than a second since they were last calculated. This can

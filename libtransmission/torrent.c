@@ -1499,9 +1499,9 @@ tr_stat const* tr_torrentStat(tr_torrent* tor) {
     return tor->stats;
 }
 
-tr_stat const** tr_torrentStatBatch(tr_torrent* const* torrents, int n_torrents)
+tr_stat* tr_torrentStatBatch(tr_torrent* const* torrents, int n_torrents)
 {
-    tr_stat const** ret = NULL;
+    tr_stat* ret = NULL;
 
     if (n_torrents > 0 && torrents != NULL && tr_isTorrent(torrents[0]))
     {
@@ -1509,24 +1509,16 @@ tr_stat const** tr_torrentStatBatch(tr_torrent* const* torrents, int n_torrents)
         tr_session* session = torrents[0]->session;
         
         /* caller must tr_free() this later */
-        ret = tr_new(tr_stat const*, n_torrents);
+        ret = tr_new0(tr_stat, n_torrents);
 
         tr_sessionLock(session);
         for (int i = 0; i < n_torrents; ++i)
         {
             if (tr_isTorrent(torrents[i]))
             {
-                if (torrents[i]->stats == NULL)
-                {
-                    torrents[i]->stats = tr_new0(tr_stat, 1);
-                }
-                tr_torrentStatUnlocked(torrents[i], torrents[i]->stats);
-                torrents[i]->lastStatTime = tr_time();
-                ret[i] = torrents[i]->stats;
-            }
-            else
-            {
-                ret[i] = NULL;
+                tr_torrentStatUnlocked(torrents[i], &ret[i]);
+            } else {
+                ret[i].id = -1; // sentinel value
             }
         }
         tr_sessionUnlock(session);
