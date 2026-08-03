@@ -1572,35 +1572,77 @@ static char const* torrentRenamePath(tr_session* session, tr_variant* args_in, t
 ****
 ***/
 
-static void portTested(tr_session* session UNUSED, bool did_connect UNUSED, bool did_timeout UNUSED, long response_code,
+struct tr_port_test_req
+{
+    tr_session * session;
+    tr_port_test_cb callback;
+    void * user_data;
+};
+
+static void portTestedCb(tr_session* session, bool did_connect UNUSED, bool did_timeout UNUSED, long response_code,
     void const* response, size_t response_byte_count, void* user_data)
+{
+    struct tr_port_test_req* req = user_data;
+    bool const is_connected = (response_code == 200);
+    bool const is_open = is_connected && response_byte_count != 0 && *(char const*)response == '1';
+
+    if (req->callback != NULL)
+    {
+        req->callback(session, is_connected, is_open, response_code, req->user_data);
+    }
+
+    tr_free(req);
+}
+
+static void portTestInEventThread(void * user_data)
+{
+    struct tr_port_test_req* req = user_data;
+    int const port = tr_sessionGetPeerPort(req->session);
+    char* url = tr_strdup_printf("https://portcheck.transmissionbt.com/%d", port);
+
+    tr_webRun(req->session, url, portTestedCb, req);
+    tr_free(url);
+}
+
+
+void tr_sessionTestPort(tr_session* session, tr_port_test_cb callback, void* user_data)
+{
+    struct tr_port_test_req* req = tr_new0(struct tr_port_test_req, 1);
+    req->session = session;
+    req->callback = callback;
+    req->user_data = user_data;
+
+    tr_runInEventThread(session, portTestInEventThread, req);
+}
+
+static void rpcPortTestedCb(tr_session* session UNUSED, bool is_connected, bool is_open,
+                            long response_code, void* user_data)
 {
     char result[1024];
     struct tr_rpc_idle_data* data = user_data;
 
-    if (response_code != 200)
+    if (!is_connected)
     {
         tr_snprintf(result, sizeof(result), "portTested: http error %ld: %s", response_code,
             tr_webGetResponseStr(response_code));
     }
     else /* success */
     {
-        bool const isOpen = response_byte_count != 0 && *(char*)response == '1';
-        tr_variantDictAddBool(data->args_out, TR_KEY_port_is_open, isOpen);
+        tr_variantDictAddBool(data->args_out, TR_KEY_port_is_open, is_open);
         tr_snprintf(result, sizeof(result), "success");
     }
 
     tr_idle_function_done(data, result);
 }
 
+
 static char const* portTest(tr_session* session, tr_variant* args_in UNUSED, tr_variant* args_out UNUSED,
     struct tr_rpc_idle_data* idle_data)
 {
-    int const port = tr_sessionGetPeerPort(session);
-    char* url = tr_strdup_printf("https://portcheck.transmissionbt.com/%d", port);
-    tr_webRun(session, url, portTested, idle_data);
-    tr_free(url);
-    return NULL;
+    tr_sessionTestPort(session, rpcPortTestedCb, idle_data);   
+    // Return NULL to indicate the function completed its synchronous phase without errors,
+    // deferring the final response to tr_idle_function_done.
+    return NULL; 
 }
 
 /***

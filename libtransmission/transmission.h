@@ -509,6 +509,19 @@ void tr_sessionSetPeerPortRandomOnStart(tr_session* session, bool random);
 
 bool tr_sessionGetPeerPortRandomOnStart(tr_session* session);
 
+/**
+ * @param is_connected  true if the port check HTTP request succeeded.
+ * @param is_open       true if the port is open (only relevant if is_connected is true).
+ * @param response_code the HTTP response code (e.g., 200).
+ */
+typedef void (*tr_port_test_cb)(tr_session * session, bool is_connected, bool is_open, long response_code, void * user_data);
+
+/**
+ * @brief Test if the session's peer port is open and accessible from the internet.
+ *        The callback is invoked asynchronously from the libtransmission thread.
+ */
+void tr_sessionTestPort(tr_session * session, tr_port_test_cb cb, void * user_data);
+
 typedef enum
 {
     TR_PORT_ERROR,
