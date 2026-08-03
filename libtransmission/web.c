@@ -262,6 +262,9 @@ static CURL* createEasy(tr_session* s, struct tr_web* web, struct tr_web_task* t
     task->curl_easy = e;
     task->timeout_secs = getTimeoutFromURL(task);
 
+    // All easy handles for the same multi handle share the same cache
+    curl_easy_setopt(e, CURLOPT_DNS_CACHE_TIMEOUT, 300L);
+
     curl_easy_setopt(e, CURLOPT_AUTOREFERER, 1L);
     curl_easy_setopt(e, CURLOPT_ENCODING, "");
     curl_easy_setopt(e, CURLOPT_FOLLOWLOCATION, 1L);
