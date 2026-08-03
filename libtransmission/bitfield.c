@@ -166,9 +166,9 @@ static bool tr_bitfieldIsValid(tr_bitfield const* b)
             // Unknown length, with no backing array, relying purely
             // on BEP 6 all/none protocol hint. Since no backing array
             // the true_count must be set to 0.
-            // Note that both hints can be flse if it is just constructed
-            // but not yet initialized by peer.
             TR_ASSERT(b->true_count == 0); 
+            // Note that both all/none hint can be set to false, if it is just
+            // constructed but not yet initialized by peer.
         }
     }
 

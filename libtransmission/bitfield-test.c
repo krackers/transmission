@@ -1070,20 +1070,365 @@ static int test_unknown_bitfield_initialization(void) {
     check(tr_bitfieldHasNone(&bf2));
 }
 
-static int test_zero_length_copy(void) {
+static int test_set_from_flags_unknown_dest(void) {
+    tr_bitfield bf;
+    tr_bitfieldConstruct(&bf, 0); // Dest is unknown length
+
+    bool flags[] = { true, false, true, true, false, false, false, false, true };
+    tr_bitfieldSetFromFlags(&bf, flags, 9); // Crosses a 1-byte boundary
+
+    check_int(bf.bit_count, ==, 0); // Dest must strictly remain unknown length
+    check(!tr_bitfieldHasNone(&bf));
+    check_int(tr_bitfieldCountTrueBits(&bf), ==, 4);
+    
+    check(tr_bitfieldHas(&bf, 0));
+    check(!tr_bitfieldHas(&bf, 1));
+    check(tr_bitfieldHas(&bf, 8));  // 9th bit
+    check(!tr_bitfieldHas(&bf, 9)); // Out-of-bounds reads naturally default to false 
+
+    return 0;
+}
+
+static int test_set_from_flags_unknown_dest_all_false(void) {
+    tr_bitfield bf;
+    tr_bitfieldConstruct(&bf, 0);
+    tr_bitfieldAdd(&bf, 1); // Ensure it has dirty memory allocations
+
+    bool flags[] = { false, false, false };
+    tr_bitfieldSetFromFlags(&bf, flags, 3);
+
+    // True count hits mathematically 0, automatically triggering a compression
+    // that frees the backing array and turns into a memoryless HaveNone hint
+    check_int(bf.bit_count, ==, 0);
+    check(tr_bitfieldHasNone(&bf));
+    check_int(tr_bitfieldCountTrueBits(&bf), ==, 0);
+    check(bf.bits == NULL); 
+
+    return 0;
+}
+
+static int test_set_raw_unknown_dest(void) {
+    tr_bitfield bf;
+    tr_bitfieldConstruct(&bf, 0);
+
+    // 2 bytes: 0xFF, 0x80
+    uint8_t raw[] = { 0xFF, 0x80 }; 
+    
+    // The 'bounded=true' constraint is silently bypassed since bit_count is 0.
+    tr_bitfieldSetRaw(&bf, raw, 2, true);
+
+    check_int(bf.bit_count, ==, 0);
+    check_int(tr_bitfieldCountTrueBits(&bf), ==, 9);
+    check(tr_bitfieldHas(&bf, 7)); // Last bit of 1st byte
+    check(tr_bitfieldHas(&bf, 8)); // First bit of 2nd byte
+    check(!tr_bitfieldHas(&bf, 9));
+
+    return 0;
+}
+
+static int test_set_raw_unknown_dest_trailing_bits(void) {
+    tr_bitfield bf;
+    tr_bitfieldConstruct(&bf, 0);
+
+    uint8_t raw[] = { 0xFF }; // All 1s
+
+    // Normal `setRaw` masks excess bits beyond `bit_count`. Because 
+    // `get_bytes_needed(0) == 0`, the trailing-bit mask logic should be skipped.
+    tr_bitfieldSetRaw(&bf, raw, 1, false);
+
+    check_int(bf.bit_count, ==, 0);
+    check_int(tr_bitfieldCountTrueBits(&bf), ==, 8);
+    check(tr_bitfieldHas(&bf, 7));
+
+    return 0;
+}
+
+static int test_set_raw_unknown_dest_empty(void) {
+    tr_bitfield bf;
+    tr_bitfieldConstruct(&bf, 0);
+    tr_bitfieldAdd(&bf, 10); 
+
+    tr_bitfieldSetRaw(&bf, NULL, 0, false);
+
+    // Evaluating 0 bytes computes 0 true bits and triggers HaveNone hint
+    check_int(bf.bit_count, ==, 0);
+    check(tr_bitfieldHasNone(&bf));
+    check_int(tr_bitfieldCountTrueBits(&bf), ==, 0);
+    check(bf.bits == NULL);
+
+    return 0;
+}
+
+static int test_set_from_bitfield_known_to_unknown(void) {
+    tr_bitfield src, dest;
+    tr_bitfieldConstruct(&src, 16); // Known length
+    tr_bitfieldConstruct(&dest, 0); // Unknown length
+
+    tr_bitfieldAdd(&src, 2);
+    tr_bitfieldAdd(&src, 15);
+
+    tr_bitfieldSetFromBitfield(&dest, &src);
+
+    check_int(dest.bit_count, ==, 0); // Must not adopt the bounded bit_count limit
+    check_int(tr_bitfieldCountTrueBits(&dest), ==, 2);
+    check(tr_bitfieldHas(&dest, 2));
+    check(tr_bitfieldHas(&dest, 15));
+    check(!tr_bitfieldHas(&dest, 16));
+
+    return 0;
+}
+
+static int test_set_from_bitfield_known_have_all_to_unknown(void) {
+    tr_bitfield src, dest;
+    tr_bitfieldConstruct(&src, 10);
+    tr_bitfieldConstruct(&dest, 0);
+    
+    tr_bitfieldSetHasAll(&src); // Known length have_all (src.true_count = 10)
+
+    tr_bitfieldSetFromBitfield(&dest, &src);
+
+    // Inherits have_all_hint efficiently without generating backing memory!
+    check_int(dest.bit_count, ==, 0);
+    check(tr_bitfieldHasAll(&dest));
+    
+    // Per the logic: An unknown-length HaveAll stores no backing array, so its true_count mathematically yields 0.
+    check_int(tr_bitfieldCountTrueBits(&dest), ==, 0); 
+    // Out-of-bound reads evaluating as 'true' proves the HasAll infinite fallback
+    check(tr_bitfieldHas(&dest, 10)); 
+
+    return 0;
+}
+
+static int test_set_from_bitfield_uninitialized_to_unknown(void) {
+    tr_bitfield src = TR_BITFIELD_INIT; // Empty, pointers NULL, hints false natively
+    tr_bitfield dest;
+    tr_bitfieldConstruct(&dest, 0);
+    tr_bitfieldAdd(&dest, 5); // ensure dest is dirty
+
+    // Because 'src' has no hints or backing array, this invokes SetRaw(dest, NULL, 0)
+    tr_bitfieldSetFromBitfield(&dest, &src);
+
+    check_int(dest.bit_count, ==, 0);
+    check(tr_bitfieldHasNone(&dest));
+    
+    // Verify SetRaw properly computed 0 true bits and formalized it by upgrading it 
+    // to a true have_none_hint!
+    check(dest.have_none_hint == true);
+
+    return 0;
+}
+
+static int test_set_from_bitfield_self_assignment_unknown(void) {
+    tr_bitfield bf;
+    tr_bitfieldConstruct(&bf, 0);
+    tr_bitfieldAdd(&bf, 10);
+
+    // Asserts `if (b == src) return;` properly prevents wiping dynamic memory sizes
+    tr_bitfieldSetFromBitfield(&bf, &bf);
+
+    check_int(bf.bit_count, ==, 0);
+    check_int(tr_bitfieldCountTrueBits(&bf), ==, 1);
+    check(tr_bitfieldHas(&bf, 10));
+
+    return 0;
+}
+
+static int test_known_length_set_from_flags_zero(void)
+{
     tr_bitfield bf;
     tr_bitfieldConstruct(&bf, 10);
+    
     // Ensure it's non-empty
     tr_bitfieldAdd(&bf, 1);
     check(tr_bitfieldHas(&bf, 1));
+    check(!tr_bitfieldHasNone(&bf));
 
+    // Test 0-length SetFromFlags
     tr_bitfieldSetFromFlags(&bf, (bool[]){}, 0);
+    check(tr_bitfieldHasNone(&bf));
+    check(!tr_bitfieldHasAll(&bf));
+    check_int(tr_bitfieldCountTrueBits(&bf), ==, 0);
+
+    // Ensure it's still fully functional
+    tr_bitfieldAdd(&bf, 2);
+    check(tr_bitfieldHas(&bf, 2));
+    check(!tr_bitfieldHasNone(&bf));    
+
+    tr_bitfieldDestruct(&bf);
+    return 0;
+}
+
+static int test_known_length_set_raw_zero(void)
+{
+    tr_bitfield bf;
+    tr_bitfieldConstruct(&bf, 16);
+    
+    // Set to all 1s
+    tr_bitfieldSetHasAll(&bf);
+    check(tr_bitfieldHasAll(&bf));
+    check_int(tr_bitfieldCountTrueBits(&bf), ==, 16);
+
+    // Test 0-length SetRaw (bounded = true)
+    // This specifically tests the fix for the old upstream bug where 
+    // bounded=true on 0-bytes used to crash on trailing-bits math.
+    tr_bitfieldSetRaw(&bf, NULL, 0, true);
+    check(tr_bitfieldHasNone(&bf));
+    check(!tr_bitfieldHasAll(&bf));
+    check_int(tr_bitfieldCountTrueBits(&bf), ==, 0);
+
+    // Test unbounded 0-length SetRaw 
+    tr_bitfieldAdd(&bf, 5);
+    tr_bitfieldSetRaw(&bf, NULL, 0, false);
     check(tr_bitfieldHasNone(&bf));
     check_int(tr_bitfieldCountTrueBits(&bf), ==, 0);
 
-    // Ensure it's non-empty again
-    tr_bitfieldAdd(&bf, 1);
-    check(tr_bitfieldHas(&bf, 1));    
+    tr_bitfieldDestruct(&bf);
+    return 0;
+}
+
+static int test_unknown_length_set_from_flags_zero(void)
+{
+    tr_bitfield bf = TR_BITFIELD_INIT;
+
+    // Verify uninitialized state
+    // An unknown length bitfield starts with both hints explicitly false
+    check(!tr_bitfieldHasNone(&bf));
+    check(!tr_bitfieldHasAll(&bf));
+    check_int(tr_bitfieldCountTrueBits(&bf), ==, 0);
+
+    // Test 0-length SetFromFlags
+    tr_bitfieldSetFromFlags(&bf, (bool[]){}, 0);
+
+    // It should now transition into explicitly HasNone
+    check(tr_bitfieldHasNone(&bf));
+    check(!tr_bitfieldHasAll(&bf));
+    check_int(tr_bitfieldCountTrueBits(&bf), ==, 0);
+
+    // Ensure we can use it again (unknown length arrays should auto-expand safely)
+    tr_bitfieldAdd(&bf, 50);
+    check(tr_bitfieldHas(&bf, 50));
+    check(!tr_bitfieldHasNone(&bf));
+
+    tr_bitfieldDestruct(&bf);
+    return 0;
+}
+
+static int test_unknown_length_set_raw_zero(void)
+{
+    tr_bitfield bf = TR_BITFIELD_INIT;
+    
+    // Give it some data first so it allocates an array
+    uint8_t const data[] = { 0xFF }; // 8 bits set to 1
+    tr_bitfieldSetRaw(&bf, data, sizeof(data), false);
+    
+    check(!tr_bitfieldHasNone(&bf));
+    check_int(tr_bitfieldCountTrueBits(&bf), ==, 8);
+
+    // Test 0-length SetRaw
+    tr_bitfieldSetRaw(&bf, NULL, 0, false);
+    
+    // Should safely free the underlying array and compress into HasNone
+    check(tr_bitfieldHasNone(&bf));
+    check_int(tr_bitfieldCountTrueBits(&bf), ==, 0);
+
+    tr_bitfieldDestruct(&bf);
+    return 0;
+}
+
+static int test_uninitialized_reads_are_safe(void) {
+    tr_bitfield bf = TR_BITFIELD_INIT;
+
+    // Verify initial semantic state: unknown length, NOT explicitly empty
+    check(!tr_bitfieldHasNone(&bf));
+    check(!tr_bitfieldHasAll(&bf));
+    check_int(tr_bitfieldCountTrueBits(&bf), ==, 0);
+
+    // Read Operations: Bypasses the HasNone short-circuit, but safely falls 
+    // through to checking `alloc_count == 0` (via unsigned math `n >> 3U >= 0`) 
+    // and returns 0/false without any out-of-bounds behavior.
+    check(!tr_bitfieldHas(&bf, 0));
+    check(!tr_bitfieldHas(&bf, 9999));
+    check_int(tr_bitfieldCountRange(&bf, 0, 100), ==, 0);
+
+    return 0;
+}
+
+static int test_uninitialized_clears_are_noops(void) {
+    tr_bitfield bf = TR_BITFIELD_INIT; // Could also use tr_bitfieldConstruct(&bf, 0)
+
+    check(!tr_bitfieldHasNone(&bf));
+
+    // Remove Operations: Should short-circuit safely.
+    // Since tr_bitfieldHas returns false, Rem does nothing.
+    tr_bitfieldRem(&bf, 42);
+    
+    // Since it was never allocated and true_count never mathematically hit 0 
+    // from a non-zero state, it remains strictly "uninitialized".
+    check(!tr_bitfieldHasNone(&bf)); 
+
+    // RemRange safely limits bounds to MIN(..., b->alloc_count * 8) which is 0,
+    // and instantly aborts without changing the hint.
+    tr_bitfieldRemRange(&bf, 0, 100);
+    check(!tr_bitfieldHasNone(&bf)); 
+
+    return 0;
+}
+
+static int test_uninitialized_transitions_to_empty(void) {
+    tr_bitfield bf = TR_BITFIELD_INIT;
+
+    // Add bits: Should seamlessly allocate, track, and clear any remaining hints
+    tr_bitfieldAdd(&bf, 5);
+    check(tr_bitfieldHas(&bf, 5));
+    check_int(tr_bitfieldCountTrueBits(&bf), ==, 1);
+    check(!tr_bitfieldHasNone(&bf)); 
+
+    // Clear bits: Hitting 0 mathematically triggers memory compression
+    tr_bitfieldRem(&bf, 5);
+    check(!tr_bitfieldHas(&bf, 5));
+    check_int(tr_bitfieldCountTrueBits(&bf), ==, 0);
+    
+    // The bitfield should now be explicitly empty
+    check(tr_bitfieldHasNone(&bf));
+
+    return 0;
+}
+
+static int test_uninitialized_clone_normalizes_to_empty(void) {
+    tr_bitfield src = TR_BITFIELD_INIT;
+    tr_bitfield dst = TR_BITFIELD_INIT;
+
+    check(!tr_bitfieldHasNone(&src));
+
+    // Clone it
+    tr_bitfieldSetFromBitfield(&dst, &src);
+
+    // src should remain unchanged and uninitialized
+    check(!tr_bitfieldHasNone(&src));
+    check_int(tr_bitfieldCountTrueBits(&src), ==, 0);
+    
+    // NOTE: dst was normalized to "known empty" because SetFromBitfield
+    // bypasses the HasNone fast-path on src, falls back to SetRaw, and explicitly 
+    // calculates/sets true_count = 0, which triggers the memory compression hint update.
+    check(tr_bitfieldHasNone(&dst));
+    check_int(tr_bitfieldCountTrueBits(&dst), ==, 0);
+
+    return 0;
+}
+
+static int test_uninitialized_set_from_flags_normalizes(void) {
+    tr_bitfield bf = TR_BITFIELD_INIT;
+    check(!tr_bitfieldHasNone(&bf));
+    
+    // Simulating setting 0 bits (e.g. receiving an empty message from a peer)
+    tr_bitfieldSetFromFlags(&bf, NULL, 0);
+
+    // Since SetFromFlags explicitly computes true_count = 0 and calls 
+    // tr_bitfieldSetTrueCount, the hint correctly evaluates into an explicitly empty state.
+    check(tr_bitfieldHasNone(&bf));
+    check_int(tr_bitfieldCountTrueBits(&bf), ==, 0);
+
+    return 0;
 }
 
 int main(void)
@@ -1112,7 +1457,24 @@ int main(void)
         test_hint_operations_with_unknown_length,
         test_self_assignment,
         test_unknown_bitfield_initialization,
-        test_zero_length_copy
+        test_set_from_flags_unknown_dest,
+        test_set_from_flags_unknown_dest_all_false,
+        test_set_raw_unknown_dest,
+        test_set_raw_unknown_dest_trailing_bits,
+        test_set_raw_unknown_dest_empty,
+        test_set_from_bitfield_known_to_unknown,
+        test_set_from_bitfield_known_have_all_to_unknown,
+        test_set_from_bitfield_uninitialized_to_unknown,
+        test_set_from_bitfield_self_assignment_unknown,
+        test_known_length_set_from_flags_zero,
+        test_known_length_set_raw_zero,
+        test_unknown_length_set_from_flags_zero,
+        test_unknown_length_set_raw_zero,
+        test_uninitialized_reads_are_safe,
+        test_uninitialized_clears_are_noops,
+        test_uninitialized_transitions_to_empty,
+        test_uninitialized_clone_normalizes_to_empty,
+        test_uninitialized_set_from_flags_normalizes
     };
 
     int ret = runTests(tests, NUM_TESTS(tests));
