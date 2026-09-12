@@ -36,13 +36,13 @@ static size_t countArray(tr_bitfield const* b)
 
 static size_t countRange(tr_bitfield const* b, size_t begin, size_t end)
 {
+    TR_ASSERT(begin < end);
     size_t ret = 0;
     size_t const first_byte = begin >> 3U;
     size_t const last_byte = (end - 1) >> 3U;
 
     if (first_byte >= b->alloc_count) return 0;
 
-    TR_ASSERT(begin < end);
     TR_ASSERT(b->bits != NULL);
 
     if (first_byte == last_byte)
@@ -282,6 +282,7 @@ static void tr_bitfieldSetTrueCount(tr_bitfield* b, size_t n)
         b->have_all_hint = true;
         b->have_none_hint = false;
     }
+
     if (tr_bitfieldHasAll(b) || tr_bitfieldHasNone(b)) {
         tr_bitfieldFreeArray(b);
     }
@@ -540,6 +541,13 @@ void tr_bitfieldRemRange(tr_bitfield* b, size_t begin, size_t end)
 {
     TR_ASSERT(b->bit_count > 0 || !b->have_all_hint);
     if (tr_bitfieldHasNone(b)) return;
+
+    // Clamp range to number of tracked bits
+    if (b->bit_count > 0)
+    {
+        begin = MIN(begin, b->bit_count);
+        end = MIN(end, b->bit_count);
+    }
 
     // Do not allocate memory just to write out zeroes 
     // since unallocated space is assumed to be 0 anyway.

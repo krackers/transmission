@@ -119,7 +119,8 @@ void tr_bitfieldRemRange(tr_bitfield*, size_t begin, size_t end);
 /**
 Initializes a bitfield as an unknown-length empty bitfield. has_none is intentionally
 NOT set to true, to signal that the bitfield is basically "uninitialized" (not explicitly hinted)
-but it otherwise will behave as an empty bitfield.
+but it otherwise will behave as an empty bitfield. Subsequent operations on this bitfield may collapse it
+back to being hinted as empty.
 */
 extern tr_bitfield const TR_BITFIELD_INIT;
 
@@ -130,6 +131,7 @@ extern tr_bitfield const TR_BITFIELD_INIT;
  Special behavior applies for such bitfields, see rest of comments.
  If bit_count is 0, has_none is intentionally NOT set to true to indicate
  that it's constructed but not initialized. It however behaves as an empty bitfield. 
+ Subsequent operations on this bitfield may collapse it back to being hinted as empty.
 */
 void tr_bitfieldConstruct(tr_bitfield*, size_t bit_count);
 
