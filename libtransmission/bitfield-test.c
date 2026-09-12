@@ -1054,13 +1054,19 @@ static int test_unknown_bitfield_initialization(void) {
     tr_bitfieldRem(&bf, 5);
     tr_bitfieldRemRange(&bf, 5, 10);
     // Should still be empty
+    check(!tr_bitfieldHasNone(&bf));
+    check(!tr_bitfieldHasAll(&bf));
+    // Should now be collapsed
+    tr_bitfieldAdd(&bf, 5);
+    tr_bitfieldRem(&bf, 5);
     check(tr_bitfieldHasNone(&bf));
     check(!tr_bitfieldHasAll(&bf));
 
     // Test dynamic construction
     tr_bitfield bf2;
     tr_bitfieldConstruct(&bf2, 0);
-    check(tr_bitfieldHasNone(&bf2));
+    // Similarly in limbo state
+    check(!tr_bitfieldHasNone(&bf2));
     check(!tr_bitfieldHasAll(&bf2));
 
     // Ensure that has none gets cleared and set as needed
@@ -1068,6 +1074,7 @@ static int test_unknown_bitfield_initialization(void) {
     check(!tr_bitfieldHasNone(&bf2));
     tr_bitfieldRem(&bf2, 5);
     check(tr_bitfieldHasNone(&bf2));
+    return 0;
 }
 
 static int test_set_from_flags_unknown_dest(void) {
