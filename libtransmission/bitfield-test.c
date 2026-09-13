@@ -1057,6 +1057,30 @@ static int test_bitfield_remrage_clamp(void) {
     return 0;
 }
 
+static int test_bitfield_setfrombitfield_unknown_dst(void) {
+    // test dst as unknown, src hinted as have_all
+    tr_bitfield dst = TR_BITFIELD_INIT;
+    tr_bitfield src;
+    tr_bitfieldConstruct(&src, 32);
+    tr_bitfieldSetHasAll(&src);
+
+    // Copy, dst should be hinted as all with defined bit count
+    tr_bitfieldSetFromBitfield(&dst, &src);
+    check_int(dst.bit_count, ==, 32);
+    check(tr_bitfieldHasAll(&dst));
+
+    // reset
+    dst = TR_BITFIELD_INIT;
+    tr_bitfieldConstruct(&src, 32);
+    tr_bitfieldAdd(&src, 10);
+
+    tr_bitfieldSetFromBitfield(&dst, &src);
+    check_int(dst.bit_count, ==, 32);
+    check(!tr_bitfieldHasAll(&dst));
+    check(tr_bitfieldHas(&dst, 10));
+    return 0;
+}
+
 static int test_unknown_bitfield_initialization(void) {
     // Test static construction
     tr_bitfield bf = TR_BITFIELD_INIT;
@@ -1190,11 +1214,10 @@ static int test_set_from_bitfield_known_to_unknown(void) {
 
     tr_bitfieldSetFromBitfield(&dest, &src);
 
-    check_int(dest.bit_count, ==, 0); // Must not adopt the bounded bit_count limit
+    check_int(dest.bit_count, ==, 16); // Must adopt bit_count
     check_int(tr_bitfieldCountTrueBits(&dest), ==, 2);
     check(tr_bitfieldHas(&dest, 2));
     check(tr_bitfieldHas(&dest, 15));
-    check(!tr_bitfieldHas(&dest, 16));
 
     return 0;
 }
@@ -1208,15 +1231,11 @@ static int test_set_from_bitfield_known_have_all_to_unknown(void) {
 
     tr_bitfieldSetFromBitfield(&dest, &src);
 
-    // Inherits have_all_hint efficiently without generating backing memory!
-    check_int(dest.bit_count, ==, 0);
+    check_int(dest.bit_count, ==, 10); // bit count copied over
+    check_int(dest.alloc_count, ==, 0); // does not allocate backing memory
     check(tr_bitfieldHasAll(&dest));
     
-    // Per the logic: An unknown-length HaveAll stores no backing array, so its true_count mathematically yields 0.
-    check_int(tr_bitfieldCountTrueBits(&dest), ==, 0); 
-    // Out-of-bound reads evaluating as 'true' proves the HasAll infinite fallback
-    check(tr_bitfieldHas(&dest, 10)); 
-
+    check_int(tr_bitfieldCountTrueBits(&dest), ==, 10); // all bits should be set
     return 0;
 }
 
@@ -1496,7 +1515,8 @@ int main(void)
         test_uninitialized_transitions_to_empty,
         test_uninitialized_clone_normalizes_to_empty,
         test_uninitialized_set_from_flags_normalizes,
-        test_bitfield_remrage_clamp
+        test_bitfield_remrage_clamp,
+        test_bitfield_setfrombitfield_unknown_dst
     };
 
     int ret = runTests(tests, NUM_TESTS(tests));

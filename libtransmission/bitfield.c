@@ -354,6 +354,10 @@ void tr_bitfieldSetFromBitfield(tr_bitfield* b, tr_bitfield const* src)
     CHECK(b->bit_count == 0 || src->bit_count == b->bit_count);
     if (b == src)
         return;
+    if (b->bit_count == 0 && src->bit_count > 0) {
+        tr_bitfieldSetHasNone(b); // drop old contents
+        b->bit_count = src->bit_count;
+    }
 
     if (tr_bitfieldHasAll(src))
     {

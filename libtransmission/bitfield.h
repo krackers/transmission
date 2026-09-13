@@ -155,9 +155,10 @@ void tr_bitfieldSetFromFlags(tr_bitfield*, bool const* bytes, size_t n);
 /**
 Copies the contents of src bitfield into dest b. 
 WARNING: Either dest b must be of unknown length, or dest and src must have matching length
-         (bit_count): both defined and equal, or both unknown.
+         (bit_count). Copy will make dest's bit count equal to that of src if it is not
+         already, converting an unknown-length dst into a known length copied from src.
 */
-void tr_bitfieldSetFromBitfield(tr_bitfield*, tr_bitfield const*);
+void tr_bitfieldSetFromBitfield(tr_bitfield* dst, tr_bitfield const* src);
 
 /**
  Set bits [0, byte_count * 8) of the bitfield based on the input byte array.
