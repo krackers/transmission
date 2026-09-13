@@ -197,7 +197,8 @@ static void set_all_true(uint8_t* array, size_t bit_count)
 
 void* tr_bitfieldGetRaw(tr_bitfield const* b, size_t* byte_count)
 {
-    TR_ASSERT(b->bit_count > 0);
+     // unconditional assert of invariant mentioned in header
+    CHECK(b->bit_count > 0);
 
     size_t const n = get_bytes_needed(b->bit_count);
     uint8_t* bits = tr_new0(uint8_t, n);
@@ -269,18 +270,17 @@ static void tr_bitfieldSetTrueCount(tr_bitfield* b, size_t n)
     TR_ASSERT(b->bit_count == 0 || n <= b->bit_count);
 
     b->true_count = n;
-
     // If we mathematically hit 0 bits, compress back to the hint
-    if (b->true_count == 0)
-    {
+    if (n == 0) {
         b->have_none_hint = true;
         b->have_all_hint = false;
-    }
-    // Also compress if we mathematically hit a full bitfield (only possible if known length)
-    else if (b->bit_count > 0 && b->true_count == b->bit_count)
-    {
-        b->have_all_hint = true;
+    } else if (b->bit_count > 0) {
+        b->have_all_hint = (n == b->bit_count);
         b->have_none_hint = false;
+    }
+    else {
+        b->have_none_hint = false;
+        b->have_all_hint = false;
     }
 
     if (tr_bitfieldHasAll(b) || tr_bitfieldHasNone(b)) {
@@ -373,6 +373,8 @@ void tr_bitfieldSetRaw(tr_bitfield* b, void const* bytes, size_t byte_count, boo
 {
     tr_bitfieldFreeArray(b);
     b->true_count = 0;
+    b->have_all_hint = false;
+    b->have_none_hint = false;
 
     if (bounded && b->bit_count > 0)
     {
@@ -403,10 +405,6 @@ void tr_bitfieldSetRaw(tr_bitfield* b, void const* bytes, size_t byte_count, boo
         }
     }
 
-
-
-    b->have_all_hint = false;
-    b->have_none_hint = false;
     tr_bitfieldRebuildTrueCount(b);
 }
 
@@ -457,7 +455,6 @@ void tr_bitfieldAdd(tr_bitfield* b, size_t nth)
     {
         size_t const byte_idx = nth >> 3U;
         uint8_t const mask = 0x80 >> (nth & 7U);
-        b->have_none_hint = false;
         b->bits[byte_idx] |= mask;
         tr_bitfieldIncTrueCount(b, 1);
     }
@@ -474,7 +471,6 @@ void tr_bitfieldAddRange(tr_bitfield* b, size_t begin, size_t end)
     if (tr_bitfieldHasAll(b)) return;
     if (!tr_bitfieldEnsureNthBitAlloced(b, end - 1)) return;
 
-    b->have_none_hint = false;
     size_t diff = 0;
     size_t const first_byte = begin >> 3U;
     size_t const last_byte = (end - 1) >> 3U;
@@ -525,13 +521,15 @@ void tr_bitfieldRem(tr_bitfield* b, size_t nth)
 {
     TR_ASSERT(tr_bitfieldIsValid(b));
     TR_ASSERT(b->bit_count == 0 || nth < b->bit_count);
-    TR_ASSERT(b->bit_count > 0 || !b->have_all_hint);
+    // Unconditional assert that not rem on unknown-length haveAll
+    CHECK(b->bit_count > 0 || !b->have_all_hint);
 
+    // Note: ensureNthBitAllocated must read the state of haveAll, so cannot clear
+    // yet. This is done implicitly when adjusting conut.
     if (tr_bitfieldHas(b, nth) && tr_bitfieldEnsureNthBitAlloced(b, nth))
     {
         size_t const byte_idx = nth >> 3U;
         uint8_t const mask = 0x80 >> (nth & 7U);
-        b->have_all_hint = false;
         b->bits[byte_idx] &= (uint8_t) ~mask;
         tr_bitfieldDecTrueCount(b, 1);
     }
@@ -539,7 +537,8 @@ void tr_bitfieldRem(tr_bitfield* b, size_t nth)
 
 void tr_bitfieldRemRange(tr_bitfield* b, size_t begin, size_t end)
 {
-    TR_ASSERT(b->bit_count > 0 || !b->have_all_hint);
+    // unconditional assert that non rem unknown-length haveAll
+    CHECK(b->bit_count > 0 || !b->have_all_hint);
     if (tr_bitfieldHasNone(b)) return;
 
     // Clamp range to number of tracked bits
@@ -552,7 +551,7 @@ void tr_bitfieldRemRange(tr_bitfield* b, size_t begin, size_t end)
     // Do not allocate memory just to write out zeroes 
     // since unallocated space is assumed to be 0 anyway.
     // (This is only true assuming no hint is set)
-    if (!b->have_all_hint)
+    if (!tr_bitfieldHasAll(b))
     {
         begin = MIN(begin, b->alloc_count * 8);
         end = MIN(end, b->alloc_count * 8);
@@ -560,8 +559,9 @@ void tr_bitfieldRemRange(tr_bitfield* b, size_t begin, size_t end)
     if (begin >= end) return;
     
     if (!tr_bitfieldEnsureNthBitAlloced(b, end - 1)) return;
+    // Note: ensureNthBitAllocated must read the state of haveAll, so cannot clear
+    // yet. This is done implicitly when adjusting conut.
 
-    b->have_all_hint = false;
     size_t diff = 0;
     size_t const first_byte = begin >> 3U;
     size_t const last_byte = (end - 1) >> 3U;
