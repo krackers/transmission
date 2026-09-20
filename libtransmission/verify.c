@@ -13,6 +13,10 @@
 #include <sys/resource.h> /* setiopolicy_np() */
 #endif
 
+#ifndef _WIN32
+#include <unistd.h> /* sysconf() */
+#endif
+
 #include "transmission.h"
 #include "completion.h"
 #include "crypto-utils.h"
@@ -29,18 +33,97 @@
 ****
 ***/
 
+/*
+ On Linux FADV_SEQUENTIAL only resizes read-ahead buffer but never issues IO
+ so we need to manually issue a read hint with POSIX_FADV_WILLNEED.
+ Windows/osx prefetch automatically, and explicitly hinting would
+ suppress the kernel's own read-ahead behavior.
+*/
+#ifdef HAVE_POSIX_FADVISE
+#define TR_VERIFY_EXPLICIT_PREFETCH 1
+#else
+#define TR_VERIFY_EXPLICIT_PREFETCH 0
+#endif
+
+/* How far ahead of the read head to keep the page cache populated. Deliberately
+   independent of the read buffer: reads are capped by the piece size, but the
+   lookahead doesn't have to be. */
+static size_t const verifyPrefetchLen = 4 * 1024 * 1024;
+
+static size_t verifyPageSize(void)
+{
+    static size_t pageSize = 0;
+    if (pageSize == 0)
+    {
+#if defined(_SC_PAGESIZE)
+        long const result = sysconf(_SC_PAGESIZE);
+        pageSize = result > 0 ? (size_t)result : 4096;
+#else
+        pageSize = 4096;
+#endif
+    }
+    return pageSize;
+}
+
+/**
+ * Keep at most `distance` bytes prefetched ahead of `from`. Prefetched offset is written into 
+ * prefetchedTo and ensures monotonically increasing prefetch indices.
+ */
+static void verifyPrefetch(tr_sys_file_t fd, uint64_t* prefetchedTo, uint64_t from, uint64_t fileLength, size_t distance)
+{
+#if TR_VERIFY_EXPLICIT_PREFETCH
+    uint64_t target;
+    // Sanity check against uninitialized prefetchedTo
+    if (*prefetchedTo < from)
+    {
+        *prefetchedTo = from;
+    }
+    target = MIN(fileLength, from + (uint64_t)distance);
+    // Add a bit of hysteresis, ensuring that small files are always fully prefetched
+    if (target > *prefetchedTo &&
+        (target - *prefetchedTo >= (uint64_t)distance / 4 || target == fileLength))
+    {
+        tr_sys_file_advise(fd, *prefetchedTo, target - *prefetchedTo, TR_SYS_FILE_ADVICE_WILL_NEED, NULL);
+        *prefetchedTo = target;
+    }
+#else
+    (void)fd;
+    (void)prefetchedTo;
+    (void)from;
+    (void)fileLength;
+    (void)distance;
+#endif
+}
+
+/**
+ * Release the page cache for a range we've finished with.
+ * Note that on osx this is effectively a noop as there is no page drop op available.
+ */
+static void verifyDropBehind(tr_sys_file_t fd, uint64_t offset, uint64_t length)
+{
+    // Align the start down to cover page boundaries
+    uint64_t const pageMask = (uint64_t)verifyPageSize() - 1;
+    uint64_t const start = offset & ~pageMask;
+    tr_sys_file_advise(fd, start, (offset - start) + length, TR_SYS_FILE_ADVICE_DONT_NEED, NULL);
+}
+
 static bool verifyTorrent(tr_torrent* tor, bool* stopFlag, int sleepMsec)
 {
     time_t end;
     tr_sha1_ctx_t sha;
     tr_sys_file_t fd = TR_BAD_SYS_FILE;
+
     uint64_t filePos = 0; // read head for current file
+    uint64_t prefetchedTo = 0; // how far ahead we've hinted, within the current file
     uint64_t totalBytesRead = 0;
 
     uint64_t pieceStartTime = 0;
     bool pieceHadRealIO = false;
-    uint64_t totalPieceVerifyTimeMs = 0;
+    uint64_t totalPieceVerifyTimeNs = 0;
     uint32_t existingPiecesVerified = 0;
+
+    uint64_t totalReadWaitNs = 0;
+    uint64_t totalHashNs = 0;
 
     bool changed = false;
     bool hadPiece = false;
@@ -49,6 +132,7 @@ static bool verifyTorrent(tr_torrent* tor, bool* stopFlag, int sleepMsec)
     tr_file_index_t fileIndex = 0;
     tr_file_index_t prevFileIndex = !fileIndex;
     tr_piece_index_t pieceIndex = 0;
+
     time_t const begin = tr_time();
 
     size_t const buflen = 1024 * 1024;  // 1MB buffer
@@ -72,7 +156,7 @@ static bool verifyTorrent(tr_torrent* tor, bool* stopFlag, int sleepMsec)
         {
             hadPiece = tr_torrentPieceIsComplete(tor, pieceIndex);
 
-            pieceStartTime = tr_time_msec();
+            pieceStartTime = tr_time_nsec();
             pieceHadRealIO = false;
         }
 
@@ -84,6 +168,12 @@ static bool verifyTorrent(tr_torrent* tor, bool* stopFlag, int sleepMsec)
                 NULL);
             tr_free(filename);
             prevFileIndex = fileIndex;
+            /* start this file's lookahead from scratch */
+            prefetchedTo = 0;
+            if (fd != TR_BAD_SYS_FILE)
+            {
+                verifyPrefetch(fd, &prefetchedTo, 0, file->length, verifyPrefetchLen);
+            }
         }
 
         /* figure out how much we can read this pass */
@@ -97,11 +187,22 @@ static bool verifyTorrent(tr_torrent* tor, bool* stopFlag, int sleepMsec)
         {
             uint64_t numRead;
 
+            uint64_t const readStartNs = tr_time_nsec();
             if (tr_sys_file_read_at(fd, buffer, bytesThisPass, filePos, &numRead, NULL) && numRead > 0)
             {
+                uint64_t hashStartNs;
+                totalReadWaitNs += tr_time_nsec() - readStartNs;
                 bytesThisPass = numRead;
+
+                // Issue prefetch & drop calls before cpu-bound hashing to preserve
+                // pipelining
+                verifyPrefetch(fd, &prefetchedTo, filePos + numRead, file->length, verifyPrefetchLen);
+                verifyDropBehind(fd, filePos, bytesThisPass);
+
+                hashStartNs = tr_time_nsec();
                 tr_sha1_update(sha, buffer, bytesThisPass);
-                tr_sys_file_advise(fd, filePos, bytesThisPass, TR_SYS_FILE_ADVICE_DONT_NEED, NULL);
+                totalHashNs += tr_time_nsec() - hashStartNs;
+
                 totalBytesRead += bytesThisPass;
                 pieceHadRealIO = true;
             }
@@ -120,10 +221,10 @@ static bool verifyTorrent(tr_torrent* tor, bool* stopFlag, int sleepMsec)
             bool hasPiece;
             uint8_t hash[SHA_DIGEST_LENGTH];
 
-            uint64_t const pieceEndTime = tr_time_msec();
+            uint64_t const pieceEndTime = tr_time_nsec();
             if (pieceHadRealIO)
             {
-                totalPieceVerifyTimeMs += (pieceEndTime - pieceStartTime);
+                totalPieceVerifyTimeNs += pieceEndTime - pieceStartTime;
                 existingPiecesVerified++;
             }
 
@@ -182,6 +283,7 @@ static bool verifyTorrent(tr_torrent* tor, bool* stopFlag, int sleepMsec)
     tr_sha1_final(sha, NULL);
     free(buffer);
 
+
     // This state should usually never happen and indicates corrupted metadata.
     // They will still be re-checked since setChecked was cleared for all.
     if (!*stopFlag && pieceIndex < tor->info.pieceCount)
@@ -193,14 +295,16 @@ static bool verifyTorrent(tr_torrent* tor, bool* stopFlag, int sleepMsec)
     /* stopwatch */
     end = tr_time();
 
-    double avgPieceTimeMs = existingPiecesVerified > 0 ? (double)totalPieceVerifyTimeMs / existingPiecesVerified : 0.0;
-
+    double avgPieceTimeMs = existingPiecesVerified > 0 ?
+        (double)totalPieceVerifyTimeNs / existingPiecesVerified / 1000000.0 : 0.0;
     tr_logAddTorInfo(tor, "Verification finished. Status %d. Read %" PRIu64 " bytes in %d sec (%" PRIu64 " B/s).",
         changed, totalBytesRead, (int)(end - begin), (uint64_t)(totalBytesRead / (0.5 + (end - begin))));
-    tr_logAddTorDbg(tor, "Avg real piece IO time: %.2f ms (across %" PRIu32 " read pieces).", avgPieceTimeMs, existingPiecesVerified);
+    tr_logAddTorDbg(tor, "Avg real piece IO time: %.2f ms (across %" PRIu32 " read pieces).", avgPieceTimeMs,
+        existingPiecesVerified);
+    tr_logAddTorDbg(tor, "Read wait %" PRIu64 " ms, hash time %" PRIu64 " ms.", totalReadWaitNs / 1000000,
+        totalHashNs / 1000000);
     return changed;
 }
-
 
 /***
 ****
@@ -244,6 +348,11 @@ static void verifyThreadFunc(void* unused UNUSED)
     {
         /* Policy succeeded, safe to use lower sleep duration */
         sleep_msec = 15;
+        tr_logAddDebug("Verify thread: Set iopol disk priority.");
+    }
+    else
+    {
+        tr_logAddInfo("Verify thread: could not set disk priority.");
     }
 #endif
 
