@@ -34,7 +34,7 @@ static bool verifyTorrent(tr_torrent* tor, bool* stopFlag, int sleepMsec)
     time_t end;
     tr_sha1_ctx_t sha;
     tr_sys_file_t fd = TR_BAD_SYS_FILE;
-    uint64_t filePos = 0;
+    uint64_t filePos = 0; // read head for current file
     uint64_t totalBytesRead = 0;
 
     uint64_t pieceStartTime = 0;
@@ -45,13 +45,14 @@ static bool verifyTorrent(tr_torrent* tor, bool* stopFlag, int sleepMsec)
     bool changed = false;
     bool hadPiece = false;
     time_t lastSleptAt = 0;
-    uint32_t piecePos = 0;
+    uint32_t piecePos = 0; // tracks bytes into the current piece, for hasher
     tr_file_index_t fileIndex = 0;
     tr_file_index_t prevFileIndex = !fileIndex;
     tr_piece_index_t pieceIndex = 0;
     time_t const begin = tr_time();
 
     size_t const buflen = 1024 * 1024;  // 1MB buffer
+
     uint8_t* buffer = tr_valloc(buflen);
 
     sha = tr_sha1_init();
@@ -59,7 +60,7 @@ static bool verifyTorrent(tr_torrent* tor, bool* stopFlag, int sleepMsec)
     tr_logAddTorDbg(tor, "%s", "verifying torrent...");
     tr_torrentSetChecked(tor, 0);
 
-    while (!*stopFlag && pieceIndex < tor->info.pieceCount)
+    while (!*stopFlag && pieceIndex < tor->info.pieceCount && fileIndex < tor->info.fileCount)
     {
         uint64_t leftInPiece;
         uint64_t bytesThisPass;
@@ -137,10 +138,13 @@ static bool verifyTorrent(tr_torrent* tor, bool* stopFlag, int sleepMsec)
 
             tr_torrentSetPieceChecked(tor, pieceIndex);
             now = tr_time();
-            if (changed) {
-                tr_logAddTorInfo(tor, "Torrent piece #%d failed verification (%d seconds). Had %d, now %d",
+
+            if (hasPiece != hadPiece)
+            {
+                tr_logAddTorInfo(tor, "Torrent piece #%" PRIu32 " changed after verification (%d seconds). Had %d, now %d",
                     pieceIndex, (int)(now - begin), hadPiece, hasPiece);
             }
+
             tor->anyDate = now;
 
             /* Dynamically sleep based on OS capability */
@@ -178,6 +182,14 @@ static bool verifyTorrent(tr_torrent* tor, bool* stopFlag, int sleepMsec)
     tr_sha1_final(sha, NULL);
     free(buffer);
 
+    // This state should usually never happen and indicates corrupted metadata.
+    // They will still be re-checked since setChecked was cleared for all.
+    if (!*stopFlag && pieceIndex < tor->info.pieceCount)
+    {
+        tr_logAddTorErr(tor, "Verification stopped at piece #%" PRIu32 " of %" PRIu32 ": ran out of files (%" PRIu32 ").",
+            pieceIndex, tor->info.pieceCount, tor->info.fileCount);
+    }
+
     /* stopwatch */
     end = tr_time();
 
@@ -188,6 +200,7 @@ static bool verifyTorrent(tr_torrent* tor, bool* stopFlag, int sleepMsec)
     tr_logAddTorDbg(tor, "Avg real piece IO time: %.2f ms (across %" PRIu32 " read pieces).", avgPieceTimeMs, existingPiecesVerified);
     return changed;
 }
+
 
 /***
 ****
