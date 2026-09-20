@@ -35,6 +35,10 @@
 #include <unistd.h> /* getpagesize() */
 #endif
 
+#ifdef __APPLE__
+#include <mach/mach_time.h>
+#endif
+
 #ifdef HAVE_ICONV
 #include <iconv.h>
 #endif
@@ -680,6 +684,22 @@ uint64_t tr_time_msec(void)
 
     tr_gettimeofday(&tv);
     return (uint64_t)tv.tv_sec * 1000 + (tv.tv_usec / 1000);
+}
+
+uint64_t tr_time_nsec(void)
+{
+#if defined(__APPLE__) && (defined(__x86_64__) || defined(__i386__))
+    // On intel machines no scaling factor
+    return mach_absolute_time();
+#elif defined(__APPLE__)
+    return clock_gettime_nsec_np(CLOCK_UPTIME_RAW);
+#elif defined(CLOCK_MONOTONIC)
+    struct timespec ts;
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    return (uint64_t)ts.tv_sec * 1000000000ULL + (uint64_t)ts.tv_nsec;
+#else
+    return tr_time_msec() * 1000000ULL;
+#endif
 }
 
 void tr_wait_msec(long int msec)
