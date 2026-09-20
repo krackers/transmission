@@ -233,13 +233,16 @@ static tr_lock* getVerifyLock(void)
 
 static void verifyThreadFunc(void* unused UNUSED)
 {
-    int sleep_msec = 80; /* Generic default */
+    int sleep_msec = 80; /* Generic default to throttle disk contention */
 
 #ifdef __APPLE__
-    /* Let macOS aggressively throttle this thread when other apps need the disk */
-    if (setiopolicy_np(IOPOL_TYPE_DISK, IOPOL_SCOPE_THREAD, IOPOL_THROTTLE) == 0)
+    /* Let macOS aggressively throttle this thread when other apps need the disk.
+       Utility corresponds to tier 2. This also allows OS to reclaim pages
+       early, effectively providing "no cache" behavior without inhibiting prefetch.
+     */
+    if (setiopolicy_np(IOPOL_TYPE_DISK, IOPOL_SCOPE_THREAD, IOPOL_UTILITY) == 0)
     {
-        /* Policy succeeded, safe to use lower sleep duration mainly to reduce CPU */
+        /* Policy succeeded, safe to use lower sleep duration */
         sleep_msec = 15;
     }
 #endif

@@ -69,7 +69,12 @@ typedef enum
     TR_SYS_FILE_CREATE_NEW = (1 << 3),
     TR_SYS_FILE_APPEND = (1 << 4),
     TR_SYS_FILE_TRUNCATE = (1 << 5),
-    TR_SYS_FILE_SEQUENTIAL = (1 << 6)
+    // Hint to OS that file will be read in order
+    TR_SYS_FILE_SEQUENTIAL = (1 << 6),
+    // Hint to OS that data will not be reused so OS should
+    // avoid retaining in page cache. Note that this
+    // can inhibit prefetch on certain OS (e.g. osx).
+    TR_SYS_FILE_NO_CACHE = (1 << 7)
 }
 tr_sys_file_open_flags_t;
 

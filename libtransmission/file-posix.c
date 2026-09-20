@@ -89,6 +89,7 @@ static void set_system_error_if_file_found(tr_error** error, int code)
     }
 }
 
+
 static void stat_to_sys_path_info(struct stat const* sb, tr_sys_path_info* info)
 {
     if (S_ISREG(sb->st_mode))
@@ -108,31 +109,36 @@ static void stat_to_sys_path_info(struct stat const* sb, tr_sys_path_info* info)
     info->last_modified_at = sb->st_mtime;
 }
 
-static void set_file_for_single_pass(tr_sys_file_t handle)
+static void set_file_for_sequential_access(tr_sys_file_t handle)
 {
-    /* Set hints about the lookahead buffer and caching. It's okay
-       for these to fail silently, so don't let them affect errno */
-
+    /* Set hints about the lookahead buffer. It's okay for these to fail
+       silently, so don't let them affect errno */
     int const err = errno;
-
     if (handle == TR_BAD_SYS_FILE)
     {
         return;
     }
-
 #ifdef HAVE_POSIX_FADVISE
-
     (void)posix_fadvise(handle, 0, 0, POSIX_FADV_SEQUENTIAL);
-
 #endif
-
 #ifdef __APPLE__
-
     (void)fcntl(handle, F_RDAHEAD, 1);
-    (void)fcntl(handle, F_NOCACHE, 1);
-
 #endif
-
+    errno = err;
+}
+static void set_file_no_cache(tr_sys_file_t handle)
+{
+    /* Best-effort, same errno discipline as above */
+    int const err = errno;
+    if (handle == TR_BAD_SYS_FILE)
+    {
+        return;
+    }
+#ifdef __APPLE__
+    (void)fcntl(handle, F_NOCACHE, 1);
+#endif
+    /* There is no POSIX equivalent. On Linux the caller must release pages
+       itself via TR_SYS_FILE_ADVICE_DONT_NEED as it consumes them. */
     errno = err;
 }
 
@@ -510,7 +516,11 @@ tr_sys_file_t tr_sys_file_open(char const* path, int flags, int permissions, tr_
     {
         if ((flags & TR_SYS_FILE_SEQUENTIAL) != 0)
         {
-            set_file_for_single_pass(ret);
+            set_file_for_sequential_access(ret);
+        }
+        if ((flags & TR_SYS_FILE_NO_CACHE) != 0)
+        {
+            set_file_no_cache(ret);
         }
     }
     else
@@ -532,7 +542,8 @@ tr_sys_file_t tr_sys_file_open_temp(char* path_template, tr_error** error)
         set_system_error(error, errno);
     }
 
-    set_file_for_single_pass(ret);
+    set_file_for_sequential_access(ret);
+    set_file_no_cache(ret);
 
     return ret;
 }
