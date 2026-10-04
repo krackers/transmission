@@ -1471,6 +1471,22 @@ static int test_uninitialized_set_from_flags_normalizes(void) {
     return 0;
 }
 
+static int test_popcnt_byte(void) {
+    for (int i = 0; i < 255; i++) {
+        check_int(tr_popcount_byte((uint8_t) i), ==, __builtin_popcount((uint8_t) i));
+    }
+    return 0;
+}
+
+static int test_popcnt_tail(void) {
+    uint8_t const ones[8] = { 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF };
+    for (size_t n = 1; n <= 7; ++n)
+    {
+        check_int(tr_popcount(ones, n), ==, n * 8);
+    }
+    return 0;
+}
+
 int main(void)
 {
     testFunc const tests[] =
@@ -1516,7 +1532,9 @@ int main(void)
         test_uninitialized_clone_normalizes_to_empty,
         test_uninitialized_set_from_flags_normalizes,
         test_bitfield_remrage_clamp,
-        test_bitfield_setfrombitfield_unknown_dst
+        test_bitfield_setfrombitfield_unknown_dst,
+        test_popcnt_byte,
+        test_popcnt_tail
     };
 
     int ret = runTests(tests, NUM_TESTS(tests));
