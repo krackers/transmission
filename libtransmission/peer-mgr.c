@@ -86,7 +86,9 @@ enum
     /* */
     NO_BLOCKS_CANCEL_HISTORY = 120,
     /* */
-    CANCEL_HISTORY_SEC = 60
+    CANCEL_HISTORY_SEC = 60,
+    /* Wait at least this long before rebuilding an exhausted peer cache */
+    EXHAUSTED_CANDIDATES_RESCAN_SECS = 1
 };
 
 struct cached_peer_candidate
@@ -252,6 +254,9 @@ struct tr_peerMgr
 
     struct cached_peer_candidate outboundCandidates[OUTBOUND_CANDIDATE_CAPACITY];
     int outboundCandidatesCount;
+    // tr_time() of last search in which fewer than capacity eligible candidates 
+    // were found. Reset to 0 if a scan found sufficient eligible candidates.
+    time_t outboundCandidatesExhaustedAt;
 };
 
 #define tordbg(t, ...) tr_logAddDeepNamed(tr_torrentName((t)->tor), __VA_ARGS__)
@@ -4366,6 +4371,11 @@ static void initiateCandidateConnection(tr_peerMgr* mgr, tr_swarm* s, struct pee
 
 static void makeNewPeerConnections(struct tr_peerMgr* mgr, int pulseLimit)
 {
+    TR_STATIC_ASSERT(MAX_CONNECTIONS_PER_PULSE > 0,
+        "MAX_CONNECTIONS_PER_PULSE rounds down to 0; raise MAX_CONNECTIONS_PER_SECOND or BANDWIDTH_PERIOD_MSEC");
+    TR_STATIC_ASSERT(OUTBOUND_CANDIDATE_CAPACITY >= MAX_CONNECTIONS_PER_PULSE,
+        "outbound candidate cache must hold at least one pulse worth of candidates");
+
     time_t const now = tr_time();
     uint64_t const now_msec = tr_time_msec();
 
@@ -4387,12 +4397,20 @@ static void makeNewPeerConnections(struct tr_peerMgr* mgr, int pulseLimit)
         
     pulseLimit = MIN(pulseLimit, available);
 
-    // Rebuil cache if needed.
+    // Rebuild cache if needed.
     if (mgr->outboundCandidatesCount == 0)
     {
+        /* If last rebuild already found every candidate and we haven't waited long enough,
+           there is no point rescanning. */
+        const time_t exhaustedAt = mgr->outboundCandidatesExhaustedAt;
+        if (exhaustedAt != 0 && now >= exhaustedAt &&
+                now - exhaustedAt < EXHAUSTED_CANDIDATES_RESCAN_SECS) {
+            return;
+        }
+
         int n = 0;
         struct peer_candidate* candidates = getPeerCandidates(mgr->session, &n, OUTBOUND_CANDIDATE_CAPACITY);
-        
+        mgr->outboundCandidatesExhaustedAt = n < OUTBOUND_CANDIDATE_CAPACITY ? now : 0;
         if (n == 0)
         {
             return; // No candidates available; yield until next pulse
