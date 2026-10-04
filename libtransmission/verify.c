@@ -45,6 +45,19 @@
 #define TR_VERIFY_EXPLICIT_PREFETCH 0
 #endif
 
+/*
+ Kernel read-ahead never crosses file boundaries, so each new file would start
+ with a cold synchronous read. Near EOF we pre-open the next file and hint its
+ head. On Linux this just extends the explicit lookahead across the boundary.
+ On osx continual explicit hints stop kernel-managed read-ahead for that file,
+ so only the first few MB of new files are hinted (see below).
+*/
+#if defined(HAVE_POSIX_FADVISE) || defined(__APPLE__)
+#define TR_VERIFY_NEXT_FILE_PREFETCH 1
+#else
+#define TR_VERIFY_NEXT_FILE_PREFETCH 0
+#endif
+
 /* How far ahead of the read head to keep the page cache populated. Deliberately
    independent of the read buffer: reads are capped by the piece size, but the
    lookahead doesn't have to be. */
@@ -107,6 +120,19 @@ static void verifyDropBehind(tr_sys_file_t fd, uint64_t offset, uint64_t length)
     tr_sys_file_advise(fd, start, (offset - start) + length, TR_SYS_FILE_ADVICE_DONT_NEED, NULL);
 }
 
+/**
+ * Open a torrent file for sequential verification reads.
+ * Returns TR_BAD_SYS_FILE if the file is missing or can't be opened.
+ */
+static tr_sys_file_t verifyOpenFile(tr_torrent* tor, tr_file_index_t fileIndex)
+{
+    char* filename = tr_torrentFindFile(tor, fileIndex);
+    tr_sys_file_t const fd = filename == NULL ? TR_BAD_SYS_FILE :
+        tr_sys_file_open(filename, TR_SYS_FILE_READ | TR_SYS_FILE_SEQUENTIAL, 0, NULL);
+    tr_free(filename);
+    return fd;
+}
+
 static bool verifyTorrent(tr_torrent* tor, bool* stopFlag, int sleepMsec)
 {
     time_t end;
@@ -115,11 +141,14 @@ static bool verifyTorrent(tr_torrent* tor, bool* stopFlag, int sleepMsec)
 
     uint64_t filePos = 0; // read head for current file
     uint64_t prefetchedTo = 0; // how far ahead we've hinted, within the current file
+
+    tr_sys_file_t nextFd = TR_BAD_SYS_FILE; // pre-opened handle for fileIndex + 1
+    bool nextOpened = false; // true once we've tried to open fileIndex + 1, even if it failed
+    uint64_t nextPrefetchedTo = 0; // how far we've hinted into the next file
+
     uint64_t totalBytesRead = 0;
 
-    uint64_t pieceStartTime = 0;
     bool pieceHadRealIO = false;
-    uint64_t totalPieceVerifyTimeNs = 0;
     uint32_t existingPiecesVerified = 0;
 
     uint64_t totalReadWaitNs = 0;
@@ -130,12 +159,12 @@ static bool verifyTorrent(tr_torrent* tor, bool* stopFlag, int sleepMsec)
     time_t lastSleptAt = 0;
     uint32_t piecePos = 0; // tracks bytes into the current piece, for hasher
     tr_file_index_t fileIndex = 0;
-    tr_file_index_t prevFileIndex = !fileIndex;
+    tr_file_index_t openAttemptedIndex = TR_NO_FILE_INDEX;  // flags when attempted pre-open & don't retry
     tr_piece_index_t pieceIndex = 0;
 
     time_t const begin = tr_time();
 
-    size_t const buflen = 1024 * 1024;  // 1MB buffer
+    size_t const buflen = 1024 * 1024;  // 1MB buffer, independent of piece size
 
     uint8_t* buffer = tr_valloc(buflen);
 
@@ -146,28 +175,17 @@ static bool verifyTorrent(tr_torrent* tor, bool* stopFlag, int sleepMsec)
 
     while (!*stopFlag && pieceIndex < tor->info.pieceCount && fileIndex < tor->info.fileCount)
     {
-        uint64_t leftInPiece;
-        uint64_t bytesThisPass;
         uint64_t leftInFile;
+        uint64_t chunkLen;
+        uint64_t chunkPos;
+        bool chunkIsReal = false;
         tr_file const* file = &tor->info.files[fileIndex];
 
-        /* if we're starting a new piece... */
-        if (piecePos == 0)
+        /* if we're starting a new file... (skipped if it was pre-opened and swapped in) */
+        if (filePos == 0 && fd == TR_BAD_SYS_FILE && fileIndex != openAttemptedIndex)
         {
-            hadPiece = tr_torrentPieceIsComplete(tor, pieceIndex);
-
-            pieceStartTime = tr_raw_time_nsec();
-            pieceHadRealIO = false;
-        }
-
-        /* if we're starting a new file... */
-        if (filePos == 0 && fd == TR_BAD_SYS_FILE && fileIndex != prevFileIndex)
-        {
-            char* filename = tr_torrentFindFile(tor, fileIndex);
-            fd = filename == NULL ? TR_BAD_SYS_FILE : tr_sys_file_open(filename, TR_SYS_FILE_READ | TR_SYS_FILE_SEQUENTIAL, 0,
-                NULL);
-            tr_free(filename);
-            prevFileIndex = fileIndex;
+            fd = verifyOpenFile(tor, fileIndex);
+            openAttemptedIndex = fileIndex;
             /* start this file's lookahead from scratch */
             prefetchedTo = 0;
             if (fd != TR_BAD_SYS_FILE)
@@ -176,92 +194,143 @@ static bool verifyTorrent(tr_torrent* tor, bool* stopFlag, int sleepMsec)
             }
         }
 
-        /* figure out how much we can read this pass */
-        leftInPiece = tr_torPieceCountBytes(tor, pieceIndex) - piecePos;
-        leftInFile = file->length - filePos;
-        bytesThisPass = MIN(leftInFile, leftInPiece);
-        bytesThisPass = MIN(bytesThisPass, buflen);
+#if TR_VERIFY_NEXT_FILE_PREFETCH
+        /* Near EOF the per-file lookahead can't fill the window, so start on the next file. */
+        if (fileIndex + 1 < tor->info.fileCount && file->length - filePos < verifyPrefetchLen)
+        {
+            tr_file const* nextFile = &tor->info.files[fileIndex + 1];
 
-        /* read a bit */
-        if (fd != TR_BAD_SYS_FILE)
+            if (!nextOpened)
+            {
+                nextFd = verifyOpenFile(tor, fileIndex + 1);
+                nextOpened = true;
+                nextPrefetchedTo = 0;
+#if !TR_VERIFY_EXPLICIT_PREFETCH
+                /* Hint the head of the next file. XNU's cluster_read_ahead() idles while the
+                   page past its window is already cached, so a one-shot head hint doesn't
+                   fight it: once reads pass the hinted range, read-ahead resumes at full size
+                   (cl_ralen jumps to the read size). It also covers the first two reads of a
+                   file, which read-ahead never serves (cl_lastr == -1 on the first read). */
+                if (nextFd != TR_BAD_SYS_FILE && nextFile->length > 0)
+                {
+                    tr_sys_file_advise(nextFd, 0, MIN(nextFile->length, (uint64_t)verifyPrefetchLen),
+                        TR_SYS_FILE_ADVICE_WILL_NEED, NULL);
+                }
+#endif // !TR_VERIFY_EXPLICIT_PREFETCH
+            }
+
+#if TR_VERIFY_EXPLICIT_PREFETCH
+            /* Top up as the current file's tail shrinks, so current + next stays about one window. */
+            if (nextFd != TR_BAD_SYS_FILE)
+            {
+                verifyPrefetch(nextFd, &nextPrefetchedTo, 0, nextFile->length,
+                    verifyPrefetchLen - (size_t)(file->length - filePos));
+            }
+#endif // TR_VERIFY_EXPLICIT_PREFETCH
+        }
+#endif // TR_VERIFY_NEXT_FILE_PREFETCH
+
+        /* read the next chunk of this file, regardless of piece boundaries */
+        leftInFile = file->length - filePos;
+        chunkLen = MIN(leftInFile, (uint64_t)buflen);
+
+        if (fd != TR_BAD_SYS_FILE && chunkLen > 0)
         {
             uint64_t numRead;
 
             uint64_t const readStartNs = tr_raw_time_nsec();
-            if (tr_sys_file_read_at(fd, buffer, bytesThisPass, filePos, &numRead, NULL) && numRead > 0)
+            if (tr_sys_file_read_at(fd, buffer, chunkLen, filePos, &numRead, NULL) && numRead > 0)
             {
-                uint64_t hashStartNs;
                 totalReadWaitNs += tr_raw_time_nsec() - readStartNs;
-                bytesThisPass = numRead;
+                chunkLen = numRead;
+                chunkIsReal = true;
 
                 // Issue prefetch & drop calls before cpu-bound hashing to preserve
                 // pipelining
                 verifyPrefetch(fd, &prefetchedTo, filePos + numRead, file->length, verifyPrefetchLen);
-                verifyDropBehind(fd, filePos, bytesThisPass);
+                verifyDropBehind(fd, filePos, numRead);
 
-                hashStartNs = tr_raw_time_nsec();
-                tr_sha1_update(sha, buffer, bytesThisPass);
+                totalBytesRead += numRead;
+            }
+        }
+        /* if the file is missing or the read failed, chunkLen bytes are skipped unhashed,
+           so every piece touching them fails verification */
+
+        /* feed the chunk to the hasher, one piece segment at a time */
+        chunkPos = 0;
+        while (chunkPos < chunkLen && pieceIndex < tor->info.pieceCount)
+        {
+            uint64_t const pieceLen = tr_torPieceCountBytes(tor, pieceIndex);
+            uint64_t const segLen = MIN(chunkLen - chunkPos, pieceLen - piecePos);
+
+            /* if we're starting a new piece... */
+            if (piecePos == 0)
+            {
+                hadPiece = tr_torrentPieceIsComplete(tor, pieceIndex);
+                pieceHadRealIO = false;
+            }
+
+            if (chunkIsReal)
+            {
+                uint64_t const hashStartNs = tr_raw_time_nsec();
+                tr_sha1_update(sha, buffer + chunkPos, (size_t)segLen);
                 totalHashNs += tr_raw_time_nsec() - hashStartNs;
-
-                totalBytesRead += bytesThisPass;
                 pieceHadRealIO = true;
+            }
+
+            chunkPos += segLen;
+            piecePos += (uint32_t)segLen;
+
+            /* if we're finishing a piece... */
+            if (piecePos == pieceLen)
+            {
+                time_t now;
+                bool hasPiece;
+                uint8_t hash[SHA_DIGEST_LENGTH];
+
+                if (pieceHadRealIO)
+                {
+                    existingPiecesVerified++;
+                }
+
+                tr_sha1_final(sha, hash);
+                hasPiece = memcmp(hash, tor->info.pieces[pieceIndex].hash, SHA_DIGEST_LENGTH) == 0;
+
+                if (hasPiece || hadPiece)
+                {
+                    tr_torrentSetHasPiece(tor, pieceIndex, hasPiece);
+                    changed |= hasPiece != hadPiece;
+                }
+
+                tr_torrentSetPieceChecked(tor, pieceIndex);
+                now = tr_time();
+
+                if (hasPiece != hadPiece)
+                {
+                    tr_logAddTorInfo(tor, "Torrent piece #%" PRIu32 " changed after verification (%d seconds). Had %d, now %d",
+                        pieceIndex, (int)(now - begin), hadPiece, hasPiece);
+                }
+
+                tor->anyDate = now;
+
+                /* Dynamically sleep based on OS capability */
+                if (sleepMsec > 0 && lastSleptAt != now)
+                {
+                    lastSleptAt = now;
+                    tr_wait_msec(sleepMsec);
+                }
+
+                sha = tr_sha1_init();
+                pieceIndex++;
+                piecePos = 0;
             }
         }
 
         /* move our offsets */
-        leftInPiece -= bytesThisPass;
-        leftInFile -= bytesThisPass;
-        piecePos += bytesThisPass;
-        filePos += bytesThisPass;
-
-        /* if we're finishing a piece... */
-        if (leftInPiece == 0)
-        {
-            time_t now;
-            bool hasPiece;
-            uint8_t hash[SHA_DIGEST_LENGTH];
-
-            uint64_t const pieceEndTime = tr_raw_time_nsec();
-            if (pieceHadRealIO)
-            {
-                totalPieceVerifyTimeNs += pieceEndTime - pieceStartTime;
-                existingPiecesVerified++;
-            }
-
-            tr_sha1_final(sha, hash);
-            hasPiece = memcmp(hash, tor->info.pieces[pieceIndex].hash, SHA_DIGEST_LENGTH) == 0;
-
-            if (hasPiece || hadPiece)
-            {
-                tr_torrentSetHasPiece(tor, pieceIndex, hasPiece);
-                changed |= hasPiece != hadPiece;
-            }
-
-            tr_torrentSetPieceChecked(tor, pieceIndex);
-            now = tr_time();
-
-            if (hasPiece != hadPiece)
-            {
-                tr_logAddTorInfo(tor, "Torrent piece #%" PRIu32 " changed after verification (%d seconds). Had %d, now %d",
-                    pieceIndex, (int)(now - begin), hadPiece, hasPiece);
-            }
-
-            tor->anyDate = now;
-
-            /* Dynamically sleep based on OS capability */
-            if (sleepMsec > 0 && lastSleptAt != now)
-            {
-                lastSleptAt = now;
-                tr_wait_msec(sleepMsec);
-            }
-
-            sha = tr_sha1_init();
-            pieceIndex++;
-            piecePos = 0;
-        }
+        filePos += chunkLen;
 
         /* if we're finishing a file... */
-        if (leftInFile == 0)
+        if (filePos >= file->length)
         {
             if (fd != TR_BAD_SYS_FILE)
             {
@@ -271,6 +340,17 @@ static bool verifyTorrent(tr_torrent* tor, bool* stopFlag, int sleepMsec)
 
             fileIndex++;
             filePos = 0;
+
+            /* hand over the pre-opened next file, if any (fd may be TR_BAD_SYS_FILE if it
+               was missing; setting openAttemptedIndex keeps us from retrying the open) */
+            if (nextOpened)
+            {
+                fd = nextFd;
+                prefetchedTo = nextPrefetchedTo;
+                openAttemptedIndex = fileIndex;
+                nextFd = TR_BAD_SYS_FILE;
+                nextOpened = false;
+            }
         }
     }
 
@@ -278,6 +358,11 @@ static bool verifyTorrent(tr_torrent* tor, bool* stopFlag, int sleepMsec)
     if (fd != TR_BAD_SYS_FILE)
     {
         tr_sys_file_close(fd, NULL);
+    }
+
+    if (nextFd != TR_BAD_SYS_FILE)
+    {
+        tr_sys_file_close(nextFd, NULL);
     }
 
     tr_sha1_final(sha, NULL);
@@ -296,10 +381,10 @@ static bool verifyTorrent(tr_torrent* tor, bool* stopFlag, int sleepMsec)
     end = tr_time();
 
     double avgPieceTimeMs = existingPiecesVerified > 0 ?
-        (double)totalPieceVerifyTimeNs / existingPiecesVerified / 1000000.0 : 0.0;
+        (double)(totalReadWaitNs + totalHashNs) / existingPiecesVerified / 1000000.0 : 0.0;
     tr_logAddTorInfo(tor, "Verification finished. Status %d. Read %" PRIu64 " bytes in %d sec (%" PRIu64 " B/s).",
         changed, totalBytesRead, (int)(end - begin), (uint64_t)(totalBytesRead / (0.5 + (end - begin))));
-    tr_logAddTorDbg(tor, "Avg real piece IO time: %.2f ms (across %" PRIu32 " read pieces).", avgPieceTimeMs,
+    tr_logAddTorDbg(tor, "Avg read+hash time per piece: %.2f ms (across %" PRIu32 " read pieces).", avgPieceTimeMs,
         existingPiecesVerified);
     tr_logAddTorDbg(tor, "Read wait %" PRIu64 " ms, hash time %" PRIu64 " ms.", totalReadWaitNs / 1000000,
         totalHashNs / 1000000);
