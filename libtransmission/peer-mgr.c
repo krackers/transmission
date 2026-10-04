@@ -80,7 +80,7 @@ enum
     /* regular wait before attempting to reconnect to a peer (increases with each failure) */
     RECONNECT_INTERVAL_SECS = 60,
     /* the maximum we'll wait before attempting to reconnect to a peer */
-    MAXIMUM_RECONNECT_INTERVAL_SECS = 600,
+    MAXIMUM_RECONNECT_INTERVAL_SECS = 60 * 60,
     /** how long we'll let requests we've made linger before we cancel them */
     REQUEST_TTL_SECS = 60,
     /* */
@@ -3661,6 +3661,13 @@ static void func_name(type* heap, int i, int n) \
 #define CMP_PEER_CANDIDATE_GREATER(a, b) ((a).score > (b).score)
 #define CMP_LIVELINESS_GREATER(a, b) isMoreLively(&(a), &(b))
 
+struct peer_candidate
+{
+    uint64_t score;
+    tr_torrent* tor;
+    struct peer_atom* atom;
+};
+
 // Larger score (worst) at root
 DEFINE_HEAP_SIFT_DOWN(siftDownPeerCandidate, struct peer_candidate, CMP_PEER_CANDIDATE_GREATER)
 // Liveliest at root
@@ -4098,13 +4105,6 @@ static bool isPeerCandidate(tr_torrent const* tor, struct peer_atom* atom, time_
 
     return true;
 }
-
-struct peer_candidate
-{
-    uint64_t score;
-    tr_torrent* tor;
-    struct peer_atom* atom;
-};
 
 static bool torrentWasRecentlyStarted(tr_torrent const* tor)
 {

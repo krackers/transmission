@@ -74,7 +74,9 @@ enum
     /* */
     PEX_INTERVAL_SECS = 90, /* sec between sendPex() calls */
     /* https://github.com/arvidn/libtorrent/blob/2ab8fedabb7716947edc77958da6d0b5e1040df9/src/settings_pack.cpp#L254 */
-    REQQ = 2000,
+    // However we can't raise it past 512 without making a ring buffer for peerAskedFor
+    // to avoid cost when shifting
+    REQQ = 512,
     /* */
     METADATA_REQQ = 64,
     /* */
@@ -1046,6 +1048,8 @@ static void parseLtepHandshake(tr_peerMsgs* msgs, uint32_t len, struct evbuffer*
     {
         msgs->is_upload_only = (i != 0);
         uploadOnlyProbability = i == 0 ? 0 : 100;
+        /* Sync the atom now, in case bitfield arrived before the handshake*/
+        tr_peerUpdateProgress(msgs->torrent, &msgs->peer);
     }
 
     /* get peer's listening port */
