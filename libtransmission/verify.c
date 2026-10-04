@@ -156,7 +156,7 @@ static bool verifyTorrent(tr_torrent* tor, bool* stopFlag, int sleepMsec)
         {
             hadPiece = tr_torrentPieceIsComplete(tor, pieceIndex);
 
-            pieceStartTime = tr_time_nsec();
+            pieceStartTime = tr_raw_time_nsec();
             pieceHadRealIO = false;
         }
 
@@ -187,11 +187,11 @@ static bool verifyTorrent(tr_torrent* tor, bool* stopFlag, int sleepMsec)
         {
             uint64_t numRead;
 
-            uint64_t const readStartNs = tr_time_nsec();
+            uint64_t const readStartNs = tr_raw_time_nsec();
             if (tr_sys_file_read_at(fd, buffer, bytesThisPass, filePos, &numRead, NULL) && numRead > 0)
             {
                 uint64_t hashStartNs;
-                totalReadWaitNs += tr_time_nsec() - readStartNs;
+                totalReadWaitNs += tr_raw_time_nsec() - readStartNs;
                 bytesThisPass = numRead;
 
                 // Issue prefetch & drop calls before cpu-bound hashing to preserve
@@ -199,9 +199,9 @@ static bool verifyTorrent(tr_torrent* tor, bool* stopFlag, int sleepMsec)
                 verifyPrefetch(fd, &prefetchedTo, filePos + numRead, file->length, verifyPrefetchLen);
                 verifyDropBehind(fd, filePos, bytesThisPass);
 
-                hashStartNs = tr_time_nsec();
+                hashStartNs = tr_raw_time_nsec();
                 tr_sha1_update(sha, buffer, bytesThisPass);
-                totalHashNs += tr_time_nsec() - hashStartNs;
+                totalHashNs += tr_raw_time_nsec() - hashStartNs;
 
                 totalBytesRead += bytesThisPass;
                 pieceHadRealIO = true;
@@ -221,7 +221,7 @@ static bool verifyTorrent(tr_torrent* tor, bool* stopFlag, int sleepMsec)
             bool hasPiece;
             uint8_t hash[SHA_DIGEST_LENGTH];
 
-            uint64_t const pieceEndTime = tr_time_nsec();
+            uint64_t const pieceEndTime = tr_raw_time_nsec();
             if (pieceHadRealIO)
             {
                 totalPieceVerifyTimeNs += pieceEndTime - pieceStartTime;

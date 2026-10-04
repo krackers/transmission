@@ -686,7 +686,7 @@ uint64_t tr_time_msec(void)
     return (uint64_t)tv.tv_sec * 1000 + (tv.tv_usec / 1000);
 }
 
-uint64_t tr_time_nsec(void)
+uint64_t tr_raw_time_nsec(void)
 {
 #if defined(__APPLE__) && (defined(__x86_64__) || defined(__i386__))
     // On intel machines no scaling factor
