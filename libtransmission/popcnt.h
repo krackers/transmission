@@ -241,10 +241,10 @@ static TR_FORCE_INLINE size_t tr_popcount(void const* data, size_t size)
 static TR_FORCE_INLINE size_t tr_popcount_byte(uint8_t val)
 {
 #if defined(TR_POPCNT_HW_INTRIN)
-    return (size_t)TR_POPCNT64(val);
+    return (size_t)TR_POPCNT64(val & 0xFFU);
 #else
     /* No runtime dispatch: for 8 bits this is within a few cycles of hw */
-    uint32_t x = val;
+    uint32_t x = val & 0xFFU;
     x = x - ((x >> 1) & 0x55U);             /* pairs: v - (v >> 1), no borrow */
     x = (x & 0x33U) + ((x >> 2) & 0x33U);   /* nibbles: mask before add */
     return (size_t)((x + (x >> 4)) & 0x0FU); /* byte: mask after add */
