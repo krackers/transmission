@@ -191,7 +191,7 @@ void* tr_bitfieldGetRaw(tr_bitfield const* b, size_t* byte_count);
  Return number of set bits in [begin, end). 
  
  NOTE: Begin/end indices are implicitly capped to last tracked bit,
- (or last allocated index for unknown length arrays)
+ (or last allocated index for not-hasall unknown length arrays)
  and fully out of range queries will result in 0.
 */
 size_t tr_bitfieldCountRange(tr_bitfield const*, size_t begin, size_t end);

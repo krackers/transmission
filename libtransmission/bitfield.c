@@ -119,7 +119,7 @@ bool tr_bitfieldHas(tr_bitfield const* b, size_t n)
 static size_t get_bytes_needed(size_t bit_count)
 {
     /* Branchless arithmetic replacement for ternary logic */
-    return (bit_count + 7) >> 3;
+    return (bit_count >> 3) + ((bit_count & 7U) != 0);
 }
 
 /***
