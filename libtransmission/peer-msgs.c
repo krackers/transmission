@@ -1204,7 +1204,8 @@ static void parseUtPex(tr_peerMsgs* msgs, uint32_t msglen, struct evbuffer* inbu
             // If bit not set, assume a low probability
             if (i < added_f_len)
             {
-                uploadOnlyProbability = (added_f[i] & ADDED_F_UPLOAD_ONLY_FLAG) != 0 ? 80 : 20;
+                uploadOnlyProbability = (added_f[i] & ADDED_F_UPLOAD_ONLY_FLAG) != 0 ?
+                                         UPLOAD_ONLY_HINT_YES : UPLOAD_ONLY_HINT_NO;
             }
 
             tr_peerMgrAddPex(tor, TR_PEER_FROM_PEX, pex + i, uploadOnlyProbability);
@@ -1236,7 +1237,8 @@ static void parseUtPex(tr_peerMsgs* msgs, uint32_t msglen, struct evbuffer* inbu
 
             if (i < added_f_len)
             {
-                uploadOnlyProbability = (added_f[i] & ADDED_F_UPLOAD_ONLY_FLAG) != 0 ? 80 : 20;
+                uploadOnlyProbability = (added_f[i] & ADDED_F_UPLOAD_ONLY_FLAG) != 0 ?
+                                            UPLOAD_ONLY_HINT_YES : UPLOAD_ONLY_HINT_NO;
             }
 
             tr_peerMgrAddPex(tor, TR_PEER_FROM_PEX, pex + i, uploadOnlyProbability);

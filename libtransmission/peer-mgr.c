@@ -135,7 +135,7 @@ struct peer_atom
     uint8_t flags2; /* flags that aren't defined in added_f */
     // This is a swarm level heuristic, based on tracker scrape info, containing our priors for
     // whether a given peer acts as a seeder (is upload-only i.e. has no download intent).
-    // This does track whether they actaully have all pieces.
+    // This doesn't track whether they actaully have _all_ pieces (full seeder).
     int8_t uploadOnlyProbability; /* how likely is this to be a (partial)seeder... [0..100] or -1 for unknown */
     int8_t blocklisted; /* -1 for unknown, true for blocklisted, false for not blocklisted */
 
@@ -622,15 +622,8 @@ static void atomSetUploadOnlyProbability(struct peer_atom* atom, int uploadOnlyP
     TR_ASSERT(uploadOnlyProbability <= 100);
 
     atom->uploadOnlyProbability = uploadOnlyProbability;
-
-    if (uploadOnlyProbability == 100)
-    {
-        atom->flags |= ADDED_F_UPLOAD_ONLY_FLAG;
-    }
-    else if (uploadOnlyProbability != -1)
-    {
-        atom->flags &= ~ADDED_F_UPLOAD_ONLY_FLAG;
-    }
+    // Deliberately do not touch UPLOAD_ONLY_FLAG on atom->flags here
+    // This is instead rederived from the probability during export
 }
 
 static inline bool atomIsUploadOnly(struct peer_atom const* atom)
@@ -1956,20 +1949,30 @@ static void ensureAtomExists(tr_swarm* s, tr_address const* addr, tr_port const 
     TR_ASSERT(tr_address_is_valid(addr));
     TR_ASSERT(from < TR_PEER_FROM__MAX);
 
+    /* The upload-only bit is never stored in atom->flags; uploadOnlyProbability is
+     * the single source of truth and the bit is derived on export (tr_peerMgrGetPeers). */
+    uint8_t const storedFlags = (uint8_t)(flags & ~ADDED_F_UPLOAD_ONLY_FLAG);
+    int8_t prob = uploadOnlyProbability;
+    if (prob == -1 && (flags & ADDED_F_UPLOAD_ONLY_FLAG) != 0)
+    {
+        prob = UPLOAD_ONLY_HINT_YES; /* e.g. resume file, which passes -1 */
+    }
+
     struct peer_atom* a = getExistingAtom(s, addr);
 
+    // New atom
     if (a == NULL)
     {
         int const jitter = tr_rand_int_weak(60 * 10);
         a = tr_new0(struct peer_atom, 1);
         a->addr = *addr;
         a->port = port;
-        a->flags = flags;
+        a->flags = storedFlags;
         a->fromFirst = from;
         a->fromBest = from;
         a->shelf_date = tr_time() + getDefaultShelfLife(from) + jitter;
         a->blocklisted = -1;
-        atomSetUploadOnlyProbability(a, uploadOnlyProbability);
+        atomSetUploadOnlyProbability(a, prob);
         tr_ptrArrayInsertSorted(&s->pool, a, compareAtomsByAddress);
 
         tordbg(s, "got a new atom: %s", tr_atomAddrStr(a));
@@ -1985,10 +1988,10 @@ static void ensureAtomExists(tr_swarm* s, tr_address const* addr, tr_port const 
         // This is treated as unauthoritative for Pex anyway.
         if (a->uploadOnlyProbability == -1)
         {
-            atomSetUploadOnlyProbability(a, uploadOnlyProbability);
+            atomSetUploadOnlyProbability(a, prob);
         }
 
-        a->flags |= flags;
+        a->flags |= storedFlags;
     }
 }
 
@@ -2440,6 +2443,13 @@ int tr_peerMgrGetPeers(tr_torrent* tor, tr_pex** setme_pex, uint8_t af, uint8_t 
             walk->addr = atom->addr;
             walk->port = atom->port;
             walk->flags = atom->flags;
+            
+            // Derive the outgoing PEX flag based on the probability
+            if (atom->uploadOnlyProbability >= UPLOAD_ONLY_HINT_YES)
+            {
+                walk->flags |= ADDED_F_UPLOAD_ONLY_FLAG;
+            }
+
             ++count;
             ++walk;
         }

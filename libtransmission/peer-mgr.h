@@ -48,6 +48,14 @@ enum
     ADDED_F_CONNECTABLE = 16
 };
 
+enum
+{
+    /* non-authoritative priors: a third party (PEX, resume file) told us,
+       but the peer itself hasn't */
+    UPLOAD_ONLY_HINT_YES = 80,
+    UPLOAD_ONLY_HINT_NO = 20
+};
+
 typedef struct tr_pex
 {
     tr_address addr;
