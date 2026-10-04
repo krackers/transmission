@@ -11,6 +11,7 @@
 #include "crypto-utils.h"
 #include "bitfield.h"
 #include "utils.h" /* tr_free */
+#include "popcnt.h"
 
 #include "libtransmission-test.h"
 
@@ -1471,24 +1472,259 @@ static int test_uninitialized_set_from_flags_normalizes(void) {
     return 0;
 }
 
-static int test_popcnt_byte(void) {
-    for (int i = 0; i < 255; i++) {
-        check_int(tr_popcount_byte((uint8_t) i), ==, __builtin_popcount((uint8_t) i));
+
+/* ---------- popcount ---------- */
+
+/* Independent reference: deliberately not __builtin_popcount, which is
+ * what the hw path itself uses. */
+static size_t naive_popcount64(uint64_t x)
+{
+    size_t c = 0;
+    for (; x != 0; x >>= 1)
+    {
+        c += (size_t)(x & 1);
+    }
+    return c;
+}
+
+static size_t naive_popcount_buf(uint8_t const* p, size_t n)
+{
+    size_t c = 0;
+    for (size_t i = 0; i < n; ++i)
+    {
+        c += naive_popcount64(p[i]);
+    }
+    return c;
+}
+
+/* Deterministic xorshift64* so failures are reproducible */
+static uint64_t popcnt_rng_state = UINT64_C(0x9E3779B97F4A7C15);
+
+static uint64_t popcnt_rand(void)
+{
+    popcnt_rng_state ^= popcnt_rng_state >> 12;
+    popcnt_rng_state ^= popcnt_rng_state << 25;
+    popcnt_rng_state ^= popcnt_rng_state >> 27;
+    return popcnt_rng_state * UINT64_C(2685821657736338717);
+}
+
+static int test_popcnt_byte(void)
+{
+    for (int i = 0; i <= 255; ++i) /* was `< 255`, which skipped 0xFF */
+    {
+        check_int(tr_popcount_byte((uint8_t)i), ==, naive_popcount64((uint64_t)i));
     }
     return 0;
 }
 
-static int test_popcnt_tail(void) {
-    uint8_t const ones[8] = { 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF };
+/* Software word popcount: every magic constant gets exercised in every lane.
+ * Only compiled on builds that have the sw path (dispatch builds, or archs
+ * without a hw primitive). */
+static int test_popcnt_word_sw(void)
+{
+#if !defined(TR_POPCNT64) || defined(TR_POPCNT_DISPATCH)
+    check_int(tr_popcnt64_sw(0), ==, 0);
+    check_int(tr_popcnt64_sw(~UINT64_C(0)), ==, 64);
+
+    for (int i = 0; i < 64; ++i)
+    {
+        uint64_t const b = UINT64_C(1) << i;
+        check_int(tr_popcnt64_sw(b), ==, 1);
+        check_int(tr_popcnt64_sw(~b), ==, 63);
+        check_int(tr_popcnt64_sw(b - 1), ==, i);         /* low mask */
+        check_int(tr_popcnt64_sw(~(b - 1)), ==, 64 - i); /* high mask */
+        for (int j = i + 1; j < 64; ++j)
+        {
+            check_int(tr_popcnt64_sw(b | (UINT64_C(1) << j)), ==, 2);
+        }
+    }
+
+    for (int v = 0; v <= 255; ++v)
+    {
+        size_t const expect = naive_popcount64((uint64_t)v);
+        for (int lane = 0; lane < 8; ++lane)
+        {
+            check_int(tr_popcnt64_sw((uint64_t)v << (8 * lane)), ==, expect);
+        }
+        /* all 8 lanes at once: max per-byte sum, checks the final multiply */
+        check_int(tr_popcnt64_sw(UINT64_C(0x0101010101010101) * (uint64_t)v), ==, 8 * expect);
+    }
+
+    for (int k = 0; k < 200000; ++k)
+    {
+        uint64_t x = popcnt_rand();
+        if (k % 3 == 1) x &= popcnt_rand() & popcnt_rand(); /* sparse */
+        if (k % 3 == 2) x |= popcnt_rand() | popcnt_rand(); /* dense */
+        check_int(tr_popcnt64_sw(x), ==, naive_popcount64(x));
+    }
+#endif
+    return 0;
+}
+
+/* tr_gather_tail must equal the zero-extended little-endian load of exactly
+ * n bytes. That's stronger than matching the popcount: a misplaced byte
+ * would go unnoticed with all-ones input. Buffers are exact-size so ASan
+ * flags any over-read. */
+static int test_popcnt_tail(void)
+{
     for (size_t n = 1; n <= 7; ++n)
     {
-        check_int(tr_popcount(ones, n), ==, n * 8);
+        for (int trial = 0; trial < 1000; ++trial)
+        {
+            uint8_t* p = tr_malloc(n);
+            uint64_t expect = 0;
+            for (size_t i = 0; i < n; ++i)
+            {
+                p[i] = trial == 0 ? 0xFF : trial == 1 ? 0x00 : (uint8_t)popcnt_rand();
+                expect |= (uint64_t)p[i] << (8 * i);
+            }
+            uint64_t const got = tr_gather_tail(p, n);
+            tr_free(p);
+            check_int(got, ==, expect);
+        }
+
+        /* each single bit must land at its own position */
+        for (size_t bit = 0; bit < 8 * n; ++bit)
+        {
+            uint8_t* p = tr_malloc0(n);
+            p[bit / 8] = (uint8_t)(1U << (bit % 8));
+            uint64_t const got = tr_gather_tail(p, n);
+            tr_free(p);
+            check_int(got, ==, UINT64_C(1) << bit);
+        }
+    }
+
+    /* original end-to-end check */
+    {
+        uint8_t const ones[8] = { 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF };
+        for (size_t n = 1; n <= 7; ++n)
+        {
+            check_int(tr_popcount(ones, n), ==, n * 8);
+        }
     }
     return 0;
 }
+
+/* Every size 0..300 covers each (16-byte blocks, 8-byte step, 1..7 tail)
+ * combination many times. Exact-size heap buffers catch over-reads under
+ * ASan; offsets 0..15 cover misaligned starts. */
+static int check_popcount_impl(size_t (*fn)(void const*, size_t))
+{
+    for (size_t size = 0; size <= 300; ++size)
+    {
+        for (int trial = 0; trial < 20; ++trial)
+        {
+            uint8_t* p = tr_malloc(size); /* NULL for size 0: exercises (NULL, 0) */
+            for (size_t i = 0; i < size; ++i)
+            {
+                uint8_t b = (uint8_t)popcnt_rand();
+                if (trial == 0) b = 0xFF;
+                if (trial == 1) b = 0x00;
+                if (trial == 2) b = (uint8_t)(i == size - 1 ? 0x80 : 0); /* only the last bit */
+                if (trial == 3) b = (uint8_t)(i == 0 ? 0x01 : 0);        /* only the first bit */
+                p[i] = b;
+            }
+            size_t const got = fn(p, size);
+            size_t const expect = naive_popcount_buf(p, size);
+            tr_free(p);
+            check_int(got, ==, expect);
+        }
+
+        for (size_t off = 0; off < 16; ++off)
+        {
+            uint8_t* base = tr_malloc(size + off + 1);
+            for (size_t i = 0; i < size + off + 1; ++i)
+            {
+                base[i] = (uint8_t)popcnt_rand();
+            }
+            size_t const got = fn(base + off, size);
+            size_t const expect = naive_popcount_buf(base + off, size);
+            tr_free(base);
+            check_int(got, ==, expect);
+        }
+    }
+
+    /* large buffer with an odd-sized tail */
+    {
+        size_t const size = ((size_t)1 << 20) + 13;
+        uint8_t* p = tr_malloc(size);
+        for (size_t i = 0; i < size; ++i)
+        {
+            p[i] = (uint8_t)popcnt_rand();
+        }
+        size_t const got_rand = fn(p, size);
+        size_t const expect_rand = naive_popcount_buf(p, size);
+        memset(p, 0xFF, size);
+        size_t const got_ones = fn(p, size);
+        tr_free(p);
+        check_int(got_rand, ==, expect_rand);
+        check_int(got_ones, ==, 8 * size);
+    }
+    return 0;
+}
+
+static int test_popcnt_buffers_sw(void)
+{
+#if !defined(TR_POPCNT64) || defined(TR_POPCNT_DISPATCH)
+    return check_popcount_impl(tr_popcount_sw);
+#else
+    return 0; /* sw path not compiled on this build */
+#endif
+}
+
+static int test_popcnt_buffers_hw(void)
+{
+#if defined(TR_POPCNT64)
+  #if defined(TR_POPCNT_DISPATCH)
+    if (!tr_system_has_popcnt())
+    {
+        return 0; /* would SIGILL on this CPU */
+    }
+  #endif
+    return check_popcount_impl(tr_popcount_hw);
+#else
+    return 0; /* no hw primitive on this arch */
+#endif
+}
+
+static int test_popcnt_buffers_dispatch(void)
+{
+    return check_popcount_impl(tr_popcount);
+}
+
+static void print_popcnt_config(void)
+{
+#if defined(TR_POPCNT_ARCH_X64)
+    char const* const arch = "x64";
+#elif defined(TR_POPCNT_ARCH_ARM64)
+    char const* const arch = "arm64";
+#else
+    char const* const arch = "other";
+#endif
+
+#if defined(TR_POPCNT_DISPATCH)
+    int const dispatch = 1;
+    /* hw buffer test is skipped when this is "no" */
+    char const* const cpu_popcnt = tr_system_has_popcnt() ? "yes" : "no";
+#else
+    int const dispatch = 0;
+    char const* const cpu_popcnt = "n/a";
+#endif
+
+#if defined(TR_POPCNT_HW_INTRIN)
+    int const hw_intrin = 1;
+#else
+    int const hw_intrin = 0;
+#endif
+
+    printf("popcnt: arch=%s dispatch=%d hw_intrin=%d cpu_popcnt=%s\n",
+           arch, dispatch, hw_intrin, cpu_popcnt);
+}
+
 
 int main(void)
 {
+    print_popcnt_config();
     testFunc const tests[] =
     {
         test_bitfields,
@@ -1534,7 +1770,11 @@ int main(void)
         test_bitfield_remrage_clamp,
         test_bitfield_setfrombitfield_unknown_dst,
         test_popcnt_byte,
-        test_popcnt_tail
+        test_popcnt_word_sw,
+        test_popcnt_tail,
+        test_popcnt_buffers_sw,
+        test_popcnt_buffers_hw,
+        test_popcnt_buffers_dispatch
     };
 
     int ret = runTests(tests, NUM_TESTS(tests));
