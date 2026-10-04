@@ -554,14 +554,18 @@ static int8_t getSeedProbability(tr_tier* tier, int seeds, int leechers, int pex
     /* special case optimization:
        ocelot omits seeds from peer lists sent to seeds on private trackers.
        so check for that case... */
-    if (leechers == pex_count && tr_torrentIsPrivate(tier->tor) && tr_torrentIsSeed(tier->tor) && seeds + leechers < NUMWANT)
+    if (leechers == pex_count && tr_torrentIsPrivate(tier->tor) &&
+        tr_torrentIsSeed(tier->tor) && seeds + leechers < NUMWANT)
     {
         return 0;
     }
 
     if (seeds >= 0 && leechers >= 0 && seeds + leechers > 0)
     {
-        return MAX(1, (int8_t)(100.0 * seeds / (seeds + leechers)));
+        /* Since this is possibly-stale swarm-level heuristic, clamp within [1, 99]
+         * so it's not treated as authoritative. */
+        int const p = (int)(100.0 * seeds / (seeds + leechers));
+        return (int8_t)MIN(99, MAX(1, p));
     }
 
     return -1; /* unknown */
