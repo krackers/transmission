@@ -577,6 +577,10 @@ static void saveProgress(tr_variant* dict, tr_torrent* tor)
 
 static uint64_t loadProgress(tr_variant* dict, tr_torrent* tor)
 {
+    if (!tr_torrentHasMetadata(tor)) {
+        return 0;
+    }
+
     uint64_t ret = 0;
     tr_variant* prog;
     tr_info const* inf = tr_torrentInfo(tor);
