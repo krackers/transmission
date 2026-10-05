@@ -2582,15 +2582,18 @@ void tr_peerUpdateProgress(tr_torrent* tor, tr_peer* peer)
     }
     else
     {
-        float const true_count = tr_bitfieldCountTrueBits(have);
-
         if (tr_torrentHasMetadata(tor))
         {
-            peer->progress = true_count / tor->info.pieceCount;
+            // Relies on fact that countRange still works on unknown length bitfield
+            float const valid = (have->bit_count == tor->info.pieceCount)
+                                ? (float) tr_bitfieldCountTrueBits(have)
+                                : (float) tr_bitfieldCountRange(have, 0, tor->info.pieceCount);
+            peer->progress = valid / tor->info.pieceCount;
         }
-        else /* without pieceCount, this result is only a best guess... */
+        else /* without pieceCount we can't know if they're complete.
+                Set an arbitrary but non-complete progress. */
         {
-            peer->progress = true_count / (have->bit_count + 1);
+            peer->progress = 0.1;
         }
     }
 
