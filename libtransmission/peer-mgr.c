@@ -2204,6 +2204,7 @@ void tr_peerMgrAddIncoming(tr_peerMgr* manager, tr_address* addr, tr_port port, 
         io = tr_peerIoNewIncoming(session, &session->bandwidth, addr, port, socket);
 
         handshake = tr_handshakeNew(io, session->encryptionMode, myHandshakeDoneCB, manager);
+        TR_ASSERT(handshake != NULL); /* incoming handshakes never fail synchronously */
 
         tr_peerIoUnref(io); /* balanced by the implicit ref in tr_peerIoNewIncoming() */
 
@@ -4351,9 +4352,19 @@ static void initiateConnection(tr_peerMgr* mgr, tr_swarm* s, struct peer_atom* a
 
         TR_ASSERT(tr_peerIoGetTorrentHash(io));
 
-        tr_peerIoUnref(io); /* balanced by the initial ref in tr_peerIoNewOutgoing() */
+         /* balanced by the initial ref in tr_peerIoNewOutgoing().
+            If handshake couldn't start, this removes last ref & closes socket. */
+        tr_peerIoUnref(io);
 
-        tr_ptrArrayInsertSorted(&s->outgoingHandshakes, handshake, handshakeCompare);
+        if (handshake != NULL)
+        {
+            tr_ptrArrayInsertSorted(&s->outgoingHandshakes, handshake, handshakeCompare);
+        }
+        else
+        {
+            /* Our side (torrent not running), not the peer's fault: don't mark unreachable. */
+            tordbg(s, "handshake not started for %s; torrent not running", tr_atomAddrStr(atom));
+        }
     }
 
     atom->lastConnectionAttemptAt = now;

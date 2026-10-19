@@ -1081,16 +1081,17 @@ void tr_handshakeAbort(tr_handshake* handshake)
     }
 }
 
-static void sendPlainTextHandshake(tr_handshake* handshake) {
+static bool sendPlainTextHandshake(tr_handshake* handshake)
+{
     uint8_t msg[HANDSHAKE_SIZE];
     if (!buildHandshakeMessage(handshake, msg))
     {
-        tr_handshakeDone(handshake, false);
-        return;
+        return false;
     }
     handshake->haveSentBitTorrentHandshake = true;
     setReadState(handshake, AWAITING_HANDSHAKE);
     tr_peerIoWriteBytes(handshake->io, msg, sizeof(msg), false);
+    return true;
 }
 
 static void gotError(tr_peerIo* io, short what, void* vhandshake)
@@ -1189,16 +1190,18 @@ static void gotError(tr_peerIo* io, short what, void* vhandshake)
     }
 
     if (resendPlainHandshake && handshake->encryptionMode != TR_ENCRYPTION_REQUIRED &&
-          tr_peerIoReconnect(handshake->io) == 0) {
+        tr_peerIoReconnect(handshake->io) == 0)
+    {
         dbgmsg(handshake, "Retrying with plaintext TCP handshake...");
         tr_peerIoSetEncryption(io, PEER_ENCRYPTION_NONE);
-        sendPlainTextHandshake(handshake);
-        return;
-    } else {
-        // All attempts failed, give up on this peer...
-        dbgmsg(handshake, "Giving up on peer...");
-        tr_handshakeDone(handshake, false);
+        if (sendPlainTextHandshake(handshake))
+        {
+            return;
+        }
     }
+    // All attempts failed, give up on this peer...
+    dbgmsg(handshake, "Giving up on peer...");
+    tr_handshakeDone(handshake, false);
 }
 
 /**
@@ -1211,10 +1214,25 @@ static void handshakeTimeout(evutil_socket_t foo UNUSED, short bar UNUSED, void*
     tr_handshakeAbort(handshake);
 }
 
+/* Returns NULL if an outgoing handshake can't be started (e.g. the torrent isn't running). */
 tr_handshake* tr_handshakeNew(tr_peerIo* io, tr_encryption_mode encryptionMode, handshakeDoneCB doneCB, void* doneUserData)
 {
     tr_handshake* handshake;
     tr_session* session = tr_peerIoGetSession(io);
+
+    // Outgoing handshakes need a running torrent to build our handshake message.
+    // Check before any side effects (ref, IO funcs, timer) so we fail eagerly
+    if (!tr_peerIoIsIncoming(io))
+    {
+        uint8_t const* hash = tr_cryptoGetTorrentHash(tr_peerIoGetCrypto(io));
+        tr_torrent const* tor = hash != NULL ? tr_torrentFindFromHash(session, hash) : NULL;
+
+        if (tor == NULL || !tor->isRunning)
+        {
+            tr_logAddDeepNamed(tr_peerIoGetAddrStr(io), "Not starting outgoing handshake: torrent missing or not running");
+            return NULL;
+        }
+    }
 
     handshake = tr_new0(tr_handshake, 1);
     handshake->io = io;
@@ -1241,8 +1259,12 @@ tr_handshake* tr_handshakeNew(tr_peerIo* io, tr_encryption_mode encryptionMode, 
     else if (encryptionMode != TR_CLEAR_PREFERRED)
     {
         sendYa(handshake);
-    } else {
-        sendPlainTextHandshake(handshake);
+    }
+    else if (!sendPlainTextHandshake(handshake))
+    {
+        // Can't happen: we checked the torrent above, and nothing can change
+        // between that check and here since this is synchronous.
+        TR_ASSERT_MSG(false, "sendPlainTextHandshake failed despite torrent check");
     }
 
     return handshake;
