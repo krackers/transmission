@@ -1074,12 +1074,13 @@ static ReadState tr_handshakeDone(tr_handshake* handshake, bool isOK)
     tr_peerIoSetIOFuncs(handshake->io, NULL, NULL, NULL, NULL);
 
     success = fireDoneFunc(handshake, isOK);
+    CHECK_MSG(isOK || !success, "doneCB reported success for failed handshake");
 
     tr_handshakeFree(handshake);
 
     // The responding client of a handshake usually starts sending BT messages immediately after
     // the handshake, so we need to return READ_NOW to ensure those messages are processed.
-    return success ? READ_NOW : READ_ERR;
+    return isOK && success ? READ_NOW : READ_ERR;
 }
 
 void tr_handshakeAbort(tr_handshake* handshake)
