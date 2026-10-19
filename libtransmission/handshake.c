@@ -481,14 +481,22 @@ static ReadState readCryptoSelect(tr_handshake* handshake, struct evbuffer* inbu
     }
 
     tr_peerIoReadUint32(handshake->io, inbuf, &crypto_select);
-    handshake->crypto_select = crypto_select;
     dbgmsg(handshake, "crypto select is %d", (int)crypto_select);
+
+    // crypto_select must be exactly one option, and one we offered.
+    if (crypto_select != CRYPTO_PROVIDE_PLAINTEXT && crypto_select != CRYPTO_PROVIDE_CRYPTO)
+    {
+        dbgmsg(handshake, "peer sent an invalid crypto_select");
+        return tr_handshakeDone(handshake, false);
+    }
 
     if ((crypto_select & getCryptoProvide(handshake)) == 0)
     {
         dbgmsg(handshake, "peer selected an encryption option we didn't offer");
         return tr_handshakeDone(handshake, false);
     }
+
+    handshake->crypto_select = crypto_select;
 
     tr_peerIoReadUint16(handshake->io, inbuf, &pad_d_len);
     dbgmsg(handshake, "pad_d_len is %d", (int)pad_d_len);
@@ -519,7 +527,8 @@ static ReadState readPadD(tr_handshake* handshake, struct evbuffer* inbuf)
     tr_peerIoDrain(handshake->io, inbuf, needlen);
 
     // Possibly downgrade encryption mode if peer selected plaintext
-    tr_peerIoSetEncryption(handshake->io, handshake->crypto_select);
+    tr_peerIoSetEncryption(handshake->io,
+        handshake->crypto_select == CRYPTO_PROVIDE_PLAINTEXT ? PEER_ENCRYPTION_NONE : PEER_ENCRYPTION_RC4);
 
     setState(handshake, AWAITING_HANDSHAKE);
     return READ_NOW;
