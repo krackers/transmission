@@ -827,7 +827,6 @@ static ReadState readCryptoProvide(tr_handshake* handshake, struct evbuffer* inb
 
 static ReadState readPadC(tr_handshake* handshake, struct evbuffer* inbuf)
 {
-    char* padc;
     uint16_t ia_len;
     size_t const needlen = handshake->pad_c_len + sizeof(uint16_t);
 
@@ -836,8 +835,9 @@ static ReadState readPadC(tr_handshake* handshake, struct evbuffer* inbuf)
         return READ_LATER;
     }
 
-    /* read the throwaway padc */
-    evbuffer_drain(inbuf, handshake->pad_c_len);
+    /* read the throwaway padc. It is encrypted (but usually 0 len), so must be consumed
+       via the decryptor to keep keystream in sync for IA.*/
+    tr_peerIoDrain(handshake->io, inbuf, handshake->pad_c_len);
 
     /* read ia_len */
     tr_peerIoReadUint16(handshake->io, inbuf, &ia_len);
