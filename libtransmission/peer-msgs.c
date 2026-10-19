@@ -1160,6 +1160,7 @@ static void parseUtPex(tr_peerMsgs* msgs, uint32_t msglen, struct evbuffer* inbu
     tr_torrent* tor = msgs->torrent;
     if (!tr_torrentAllowsPex(tor))
     {
+        tr_peerIoDrain(msgs->io, inbuf, msglen);
         return;
     }
 
@@ -1287,7 +1288,7 @@ static void parseLtep(tr_peerMsgs* msgs, uint32_t msglen, struct evbuffer* inbuf
     else
     {
         dbgmsg(msgs, "skipping unknown ltep message (%d)", (int)ltep_msgid);
-        evbuffer_drain(inbuf, msglen);
+        tr_peerIoDrain(msgs->io, inbuf, msglen);
     }
 }
 
