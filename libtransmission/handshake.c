@@ -355,6 +355,14 @@ static ReadState readYb(tr_handshake* handshake, struct evbuffer* inbuf)
         return tr_handshakeDone(handshake, false);
     }
 
+    /* Build IA up front, so we arne't stuck in partial handshake
+       if torrent stopped running */
+    uint8_t msg[HANDSHAKE_SIZE];
+    if (!buildHandshakeMessage(handshake, msg))
+    {
+        return tr_handshakeDone(handshake, false);
+    }
+
     /* now send these: HASH('req1', S), HASH('req2', SKEY) xor HASH('req3', S),
      * ENCRYPT(VC, crypto_provide, len(PadC), PadC, len(IA)), ENCRYPT(IA) */
     outbuf = evbuffer_new();
@@ -404,16 +412,8 @@ static ReadState readYb(tr_handshake* handshake, struct evbuffer* inbuf)
 
     /* ENCRYPT len(IA)), ENCRYPT(IA) */
     {
-        uint8_t msg[HANDSHAKE_SIZE];
-
-        if (!buildHandshakeMessage(handshake, msg))
-        {
-            return tr_handshakeDone(handshake, false);
-        }
-
         evbuffer_add_uint16(outbuf, sizeof(msg));
         evbuffer_add(outbuf, msg, sizeof(msg));
-
         handshake->haveSentBitTorrentHandshake = true;
     }
 
@@ -869,6 +869,14 @@ static ReadState readIA(tr_handshake* handshake, struct evbuffer* inbuf)
         return READ_LATER;
     }
 
+    /* Build our handshake first so we aren't stuck with incomplete handshake
+      if torrent stopped running. */
+    uint8_t msg[HANDSHAKE_SIZE];
+    if (!buildHandshakeMessage(handshake, msg))
+    {
+        return tr_handshakeDone(handshake, false);
+    }
+
     /**
     ***  B->A: ENCRYPT(VC, crypto_select, len(padD), padD), ENCRYPT2(Payload Stream)
     **/
@@ -943,13 +951,6 @@ static ReadState readIA(tr_handshake* handshake, struct evbuffer* inbuf)
     // Also note that we _must_ send out (on the wire) our crypto select/provide message,
     // before incoming payload is received so we may as well write out handshake info as well.
     {
-        uint8_t msg[HANDSHAKE_SIZE];
-
-        if (!buildHandshakeMessage(handshake, msg))
-        {
-            return tr_handshakeDone(handshake, false);
-        }
-
         evbuffer_add(outbuf, msg, sizeof(msg));
         handshake->haveSentBitTorrentHandshake = true;
     }
