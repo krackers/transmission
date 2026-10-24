@@ -1007,8 +1007,7 @@ const NSString* kTemplateIcons[] = {
     tr_torrent * duplicateTorrent;
     if ((duplicateTorrent = tr_torrentFindFromMagnetLink(fLib, [address UTF8String])))
     {
-        const tr_info * info = tr_torrentInfo(duplicateTorrent);
-        NSString * name = (info != NULL && info->name != NULL) ? @(info->name) : nil;
+        NSString * name = [[Torrent torrentForId: tr_torrentId(duplicateTorrent)] name];
         [self duplicateOpenMagnetAlert: address transferName: name];
         return;
     }
@@ -4556,16 +4555,14 @@ const NSString* kTemplateIcons[] = {
 
 - (void) rpcAddTorrentStruct: (struct tr_torrent *) torrentStruct
 {
-    NSString * location = nil;
-    if (tr_torrentGetDownloadDir(torrentStruct) != NULL)
-        location = @(tr_torrentGetDownloadDir(torrentStruct));
-
-    Torrent * torrent = [[Torrent alloc] initWithTorrentStruct: torrentStruct location: location lib: fLib];
+    // location is unused when wrapping an existing tr_torrent, and reading
+    // tr_torrentGetDownloadDir() here would race with the libtransmission thread
+    Torrent * torrent = [[Torrent alloc] initWithTorrentStruct: torrentStruct location: nil lib: fLib];
 
     //change the location if the group calls for it (this has to wait until after the torrent is created)
     if ([[GroupsController groups] usesCustomDownloadLocationForIndex: [torrent groupValue]])
     {
-        location = [[GroupsController groups] customDownloadLocationForIndex: [torrent groupValue]];
+        NSString *location = [[GroupsController groups] customDownloadLocationForIndex: [torrent groupValue]];
         [torrent changeDownloadFolderBeforeUsing: location determinationType: TorrentDeterminationAutomatic];
     }
 
@@ -4596,12 +4593,13 @@ const NSString* kTemplateIcons[] = {
 - (void) rpcChangedTorrent: (Torrent *) torrent
 {
     [torrent update];
-
+    [torrent refreshMetaInfo];
     if ([[fTableView selectedTorrents] containsObject: torrent])
     {
         [fInfoController updateInfoStats]; //this will reload the file table
         [fInfoController updateOptions];
     }
+    
 }
 
 - (void) rpcMovedTorrent: (Torrent *) torrent

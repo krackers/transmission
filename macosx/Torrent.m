@@ -248,6 +248,7 @@ bool trashDataFile(const char * filename, tr_error ** error)
 
     if (fFileStat)
         tr_torrentFilesFree(fFileStat, [self fileCount]);
+    tr_metainfoFree(&fInfo);
 }
 
 - (NSString *) description
@@ -443,7 +444,7 @@ done:
 {
     if (fResumeOnWake)
     {
-        tr_logAddNamedInfo( fInfo->name, "restarting because of wakeUp" );
+        tr_logAddNamedInfo( fInfo.name, "restarting because of wakeUp" );
         tr_torrentStart(fHandle);
     }
 }
@@ -480,7 +481,7 @@ done:
 
 - (BOOL) isMagnet
 {
-    return !tr_torrentHasMetadata(fHandle);
+    return fInfo.fileCount == 0;
 }
 
 - (NSString *) magnetLink
@@ -743,17 +744,17 @@ done:
 
 - (NSString *) name
 {
-    return fInfo->name != NULL ? @(fInfo->name) : fHashString;
+    return fInfo.name != NULL ? @(fInfo.name) : fHashString;
 }
 
 - (BOOL) isFolder
 {
-    return fInfo->isFolder;
+    return fInfo.isFolder;
 }
 
 - (uint64_t) size
 {
-    return fInfo->totalSize;
+    return fInfo.totalSize;
 }
 
 - (uint64_t) sizeLeft
@@ -787,10 +788,10 @@ done:
 
 - (NSArray *) allTrackersFlat
 {
-    NSMutableArray * allTrackers = [NSMutableArray arrayWithCapacity: fInfo->trackerCount];
+    NSMutableArray * allTrackers = [NSMutableArray arrayWithCapacity: fInfo.trackerCount];
 
-    for (NSInteger i=0; i < fInfo->trackerCount; i++)
-        [allTrackers addObject: @(fInfo->trackers[i].announce)];
+    for (NSInteger i=0; i < fInfo.trackerCount; i++)
+        [allTrackers addObject: @(fInfo.trackers[i].announce)];
 
     return allTrackers;
 }
@@ -803,17 +804,21 @@ done:
         tracker = [@"http://" stringByAppendingString: tracker];
 
     //recreate the tracker structure
-    const int oldTrackerCount = fInfo->trackerCount;
-    tr_tracker_info * trackerStructs = tr_new(tr_tracker_info, oldTrackerCount+1);
-    for (int i = 0; i < oldTrackerCount; ++i)
-        trackerStructs[i] = fInfo->trackers[i];
+    const int oldTrackerCount = fInfo.trackerCount;
+    tr_tracker_info * trackerStructs = tr_new0(tr_tracker_info, oldTrackerCount+1);
+    int maxTier = -1;
+    for (int i = 0; i < oldTrackerCount; ++i) {
+        trackerStructs[i] = fInfo.trackers[i];
+        maxTier = MAX(maxTier, trackerStructs[i].tier);
+    }
 
     trackerStructs[oldTrackerCount].announce = (char *)[tracker UTF8String];
-    trackerStructs[oldTrackerCount].tier = trackerStructs[oldTrackerCount-1].tier + 1;
+    trackerStructs[oldTrackerCount].tier = maxTier + 1;
     trackerStructs[oldTrackerCount].id = oldTrackerCount;
 
     const BOOL success = tr_torrentSetAnnounceList(fHandle, trackerStructs, oldTrackerCount+1);
     tr_free(trackerStructs);
+    [self refreshMetaInfo];
 
     return success;
 }
@@ -821,45 +826,46 @@ done:
 - (void) removeTrackers: (NSSet *) trackers
 {
     //recreate the tracker structure
-    tr_tracker_info * trackerStructs = tr_new(tr_tracker_info, fInfo->trackerCount);
+    tr_tracker_info * trackerStructs = tr_new0(tr_tracker_info, fInfo.trackerCount);
 
     NSUInteger newCount = 0;
-    for (NSUInteger i = 0; i < fInfo->trackerCount; i++)
+    for (NSUInteger i = 0; i < fInfo.trackerCount; i++)
     {
-        if (![trackers containsObject: @(fInfo->trackers[i].announce)])
-            trackerStructs[newCount++] = fInfo->trackers[i];
+        if (![trackers containsObject: @(fInfo.trackers[i].announce)])
+            trackerStructs[newCount++] = fInfo.trackers[i];
     }
 
     const BOOL success = tr_torrentSetAnnounceList(fHandle, trackerStructs, newCount);
     NSAssert(success, @"Removing tracker addresses failed");
 
     tr_free(trackerStructs);
+    [self refreshMetaInfo];
 }
 
 - (NSString *) comment
 {
-    return fInfo->comment ? @(fInfo->comment) : @"";
+    return fInfo.comment ? @(fInfo.comment) : @"";
 }
 
 - (NSString *) creator
 {
-    return fInfo->creator ? @(fInfo->creator) : @"";
+    return fInfo.creator ? @(fInfo.creator) : @"";
 }
 
 - (NSDate *) dateCreated
 {
-    NSInteger date = fInfo->dateCreated;
+    NSInteger date = fInfo.dateCreated;
     return date > 0 ? [NSDate dateWithTimeIntervalSince1970: date] : nil;
 }
 
 - (NSInteger) pieceSize
 {
-    return fInfo->pieceSize;
+    return fInfo.pieceSize;
 }
 
 - (NSInteger) pieceCount
 {
-    return fInfo->pieceCount;
+    return fInfo.pieceCount;
 }
 
 - (NSString *) hashString
@@ -869,12 +875,12 @@ done:
 
 - (BOOL) privateTorrent
 {
-    return fInfo->isPrivate;
+    return fInfo.isPrivate;
 }
 
 - (NSString *) torrentLocation
 {
-    return fInfo->torrent ? @(fInfo->torrent) : @"";
+    return fInfo.torrent ? @(fInfo.torrent) : @"";
 }
 
 - (NSString *) dataLocation
@@ -936,7 +942,7 @@ done:
 
     NSDictionary * contextInfo = @{ @"Torrent" : self, @"CompletionHandler" : [completionHandler copy] };
 
-    tr_torrentRenamePath(fHandle, fInfo->name, [newName UTF8String], renameCallback, (__bridge_retained void *)(contextInfo));
+    tr_torrentRenamePath(fHandle, fInfo.name, [newName UTF8String], renameCallback, (__bridge_retained void *)(contextInfo));
 }
 
 - (void) renameFileNode: (FileListNode *) node withName: (NSString *) newName completionHandler: (void (^)(BOOL didRename)) completionHandler
@@ -1078,21 +1084,21 @@ done:
 
 - (NSUInteger) webSeedCount
 {
-    return fInfo->webseedCount;
+    return fInfo.webseedCount;
 }
 
 - (NSArray *) webSeeds
 {
-    NSMutableArray * webSeeds = [NSMutableArray arrayWithCapacity: fInfo->webseedCount];
+    NSMutableArray * webSeeds = [NSMutableArray arrayWithCapacity: fInfo.webseedCount];
 
     double * dlSpeeds = tr_torrentWebSpeeds_KBps(fHandle);
 
-    for (NSInteger i = 0; i < fInfo->webseedCount; i++)
+    for (NSInteger i = 0; i < fInfo.webseedCount; i++)
     {
         NSMutableDictionary * dict = [NSMutableDictionary dictionaryWithCapacity: 3];
 
         dict[@"Name"] = [self name];
-        dict[@"Address"] = @(fInfo->webseeds[i]);
+        dict[@"Address"] = @(fInfo.webseeds[i]);
 
         if (dlSpeeds[i] != -1.0)
             dict[@"DL From Rate"] = @(dlSpeeds[i]);
@@ -1493,7 +1499,7 @@ done:
 
 - (NSInteger) fileCount
 {
-    return fInfo->fileCount;
+    return fInfo.fileCount;
 }
 
 - (void) updateFileStat
@@ -1560,7 +1566,7 @@ done:
     BOOL onState = NO, offState = NO;
     for (NSUInteger index = [indexSet firstIndex]; index != NSNotFound; index = [indexSet indexGreaterThanIndex: index])
     {
-        if (!fInfo->files[index].dnd || ![self canChangeDownloadCheckForFile: index])
+        if (!fInfo.files[index].dnd || ![self canChangeDownloadCheckForFile: index])
             onState = YES;
         else
             offState = YES;
@@ -1582,6 +1588,7 @@ done:
     free(files);
 
     [self update];
+    [self refreshMetaInfo];
     [[NSNotificationCenter defaultCenter] postNotificationName: @"TorrentFileCheckChange" object: self];
 }
 
@@ -1593,13 +1600,14 @@ done:
         files[i] = index;
 
     tr_torrentSetFilePriorities(fHandle, files, count, priority);
+    [self refreshMetaInfo];
     tr_free(files);
 }
 
 - (BOOL) hasFilePriority: (tr_priority_t) priority forIndexes: (NSIndexSet *) indexSet
 {
     for (NSUInteger index = [indexSet firstIndex]; index != NSNotFound; index = [indexSet indexGreaterThanIndex: index])
-        if (priority == fInfo->files[index].priority && [self canChangeDownloadCheckForFile: index])
+        if (priority == fInfo.files[index].priority && [self canChangeDownloadCheckForFile: index])
             return YES;
     return NO;
 }
@@ -1614,7 +1622,7 @@ done:
         if (![self canChangeDownloadCheckForFile: index])
             continue;
 
-        const tr_priority_t priority = fInfo->files[index].priority;
+        const tr_priority_t priority = fInfo.files[index].priority;
         switch (priority)
         {
             case TR_PRI_LOW:
@@ -1728,11 +1736,6 @@ done:
     return best;
 }
 
-- (tr_torrent *) torrentStruct
-{
-    return fHandle;
-}
-
 - (NSURL *) previewItemURL
 {
     NSString * location = [self dataLocation];
@@ -1790,7 +1793,7 @@ done:
         }
     }
 
-    fInfo = tr_torrentInfo(fHandle);
+    [self refreshMetaInfo];
 
     fTorrentId = tr_torrentId(fHandle);
     [liveTorrents() setObject: self forKey: @(fTorrentId)];
@@ -1801,7 +1804,7 @@ done:
     tr_torrentSetIdleLimitHitCallback(fHandle, idleLimitHitCallback, NULL);
     tr_torrentSetMetadataCallback(fHandle, metadataCallback, NULL);
 
-    fHashString = [[NSString alloc] initWithUTF8String: fInfo->hashString];
+    fHashString = [[NSString alloc] initWithUTF8String: fInfo.hashString];
 
     fResumeOnWake = NO;
 
@@ -1846,7 +1849,7 @@ done:
 
         for (NSInteger i = 0; i < count; i++)
         {
-            tr_file * file = &fInfo->files[i];
+            tr_file * file = &fInfo.files[i];
 
             NSString * fullPath = @(file->name);
             NSArray * pathComponents = [fullPath pathComponents];
@@ -1995,6 +1998,7 @@ done:
 {
     if (fHandle == NULL) return;
     [self update];
+    [self refreshMetaInfo];
     [self createFileList];
 
     /* If the torrent is in no group, or the group was automatically determined based on criteria evaluated
@@ -2024,6 +2028,7 @@ done:
 
     if (success)
     {
+        [self refreshMetaInfo];
         NSString * oldName = [oldPath lastPathComponent];
         void (^__block __weak weakUpdateNodeAndChildrenForRename)(FileListNode *);
         void (^updateNodeAndChildrenForRename)(FileListNode *);
@@ -2076,6 +2081,14 @@ done:
     }
 
     return NO;
+}
+
+- (void) refreshMetaInfo
+{
+    tr_info fresh;
+    tr_torrentInfoCopy(fHandle, &fresh);
+    tr_metainfoFree(&fInfo); // safe on the zero-filled struct from alloc
+    fInfo = fresh;
 }
 
 - (NSString *) etaString

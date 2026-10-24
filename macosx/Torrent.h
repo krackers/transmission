@@ -37,7 +37,7 @@ typedef enum {
 @interface Torrent : NSObject <NSCopying, QLPreviewItem>
 {
     tr_torrent * fHandle;
-    const tr_info * fInfo;
+    const tr_info fInfo;
     const tr_stat fStat;
 
     NSUserDefaults * fDefaults;
@@ -90,6 +90,7 @@ typedef enum {
 // Prefer using this batch method when updating many torrents at once.
 + (void) updateTorrents: (NSArray *) torrents;
 - (void) update;
+- (void) refreshMetaInfo;
 
 - (void) startTransferIgnoringQueue: (BOOL) ignoreQueue;
 - (void) startTransferNoQueue;
@@ -258,7 +259,5 @@ typedef enum {
 
 - (NSInteger) stateSortKey;
 - (NSString *) trackerSortKey;
-
-- (tr_torrent *) torrentStruct;
 
 @end
