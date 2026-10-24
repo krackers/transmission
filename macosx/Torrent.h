@@ -55,6 +55,7 @@ typedef enum {
     BOOL fRemoveWhenFinishSeeding;
 
     NSInteger fGroupValue;
+    int fTorrentId;
     TorrentDeterminationType fGroupValueDetermination;
 
     TorrentDeterminationType fDownloadFolderDetermination;
@@ -72,12 +73,13 @@ typedef enum {
 - (id) initWithHistory: (NSDictionary *) history lib: (tr_session *) lib forcePause: (BOOL) pause;
 
 - (NSDictionary *) history;
-
++ (Torrent *) torrentForId: (int) torrentId;
 - (void) closeRemoveTorrent: (BOOL) trashFiles;
 
 - (void) changeDownloadFolderBeforeUsing: (NSString *) folder determinationType: (TorrentDeterminationType) determinationType;
 
 - (NSString *) currentDirectory;
+- (int) torrentId;
 
 - (void) getAvailability: (int8_t *) tab size: (NSInteger) size;
 - (void) getAmountFinished: (float *) tab size: (NSInteger) size;

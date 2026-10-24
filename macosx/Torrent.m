@@ -62,6 +62,25 @@
 
 @end
 
+static NSMapTable * liveTorrents(void)
+{
+    static NSMapTable * table;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{ table = [NSMapTable strongToWeakObjectsMapTable]; });
+    return table;
+}
+
+// Called from the libtransmission thread, which owns tor, so reading its id is safe.
+static void dispatchToTorrent(tr_torrent * tor, void (^block)(Torrent * torrent))
+{
+    NSNumber * torrentId = @(tr_torrentId(tor));
+    dispatch_async(dispatch_get_main_queue(), ^{
+        Torrent * torrent = [liveTorrents() objectForKey: torrentId];
+        if (torrent)
+            block(torrent);
+    });
+}
+
 void startQueueCallback(tr_torrent * torrent, void * torrentData)
 {
     dispatch_async(dispatch_get_main_queue(), ^{
@@ -271,6 +290,7 @@ bool trashDataFile(const char * filename, tr_error ** error)
     //nothing on the main thread should touch the handle after this point
     fHandle = NULL;
 
+    [liveTorrents() removeObjectForKey: @(fTorrentId)];
     tr_torrentRemove(handle, trashFiles, trashDataFile);
 }
 
@@ -436,6 +456,10 @@ done:
         tr_logAddNamedInfo( fInfo->name, "restarting because of wakeUp" );
         tr_torrentStart(fHandle);
     }
+}
+
+- (int) torrentId {
+    return fTorrentId;
 }
 
 - (NSInteger) queuePosition
@@ -1765,6 +1789,9 @@ done:
 
     fInfo = tr_torrentInfo(fHandle);
 
+    fTorrentId = tr_torrentId(fHandle);
+    [liveTorrents() setObject: self forKey: @(fTorrentId)];
+
     tr_torrentSetQueueStartCallback(fHandle, startQueueCallback, (__bridge void *)(self));
     tr_torrentSetCompletenessCallback(fHandle, completenessChangeCallback, (__bridge void *)(self));
     tr_torrentSetRatioLimitHitCallback(fHandle, ratioLimitHitCallback, (__bridge void *)(self));
@@ -2100,6 +2127,12 @@ done:
         CSBackupSetItemExcluded((__bridge CFURLRef)[NSURL fileURLWithPath: path], exclude, false);
         fTimeMachineExcludeInitialized = YES;
     }
+}
+
++ (Torrent *) torrentForId: (int) torrentId
+{
+    NSAssert([NSThread isMainThread], @"torrentForId: must be called on the main thread");
+    return [liveTorrents() objectForKey: @(torrentId)];
 }
 
 @end
