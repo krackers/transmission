@@ -78,6 +78,124 @@ static size_t verifyPageSize(void)
     return pageSize;
 }
 
+struct verify_result
+{
+    tr_piece_index_t piece;
+    bool has;
+};
+
+/* Caller holds the session lock. Safe to call at any time; does nothing if nothing is pending. */
+void tr_verifyApplyPending(tr_torrent* tor)
+{
+    tr_lock* const lock = getVerifyLock();
+
+    tr_lockLock(lock);
+    struct verify_result* const items = tor->verifyPending;
+    size_t const count = tor->verifyPendingCount;
+    time_t const checkedAt = tor->verifyPendingCheckedAt;
+    tor->verifyPending = NULL;
+    tor->verifyPendingCount = 0;
+    tor->verifyPendingAlloc = 0;
+    tor->verifyDrainPosted = false;
+    tr_lockUnlock(lock);
+
+    bool changed = false;
+
+    for (size_t i = 0; i < count; ++i)
+    {
+        tr_piece_index_t const p = items[i].piece;
+        bool const has = items[i].has;
+        bool const had = tr_torrentPieceIsComplete(tor, p);
+
+        if (has || had)
+            tr_torrentSetHasPiece(tor, p, has);
+
+        if (has != had)
+        {
+            changed = true;
+            ++tor->verifyChangedPieces;
+            tr_logAddTorInfo(tor, "Torrent piece #%" PRIu32 " changed after verification. Had %d, now %d", p, had, has);
+        }
+
+        /* Oldest hash time in the batch. Erring early only causes extra rechecks later. */
+        tor->info.pieces[p].timeChecked = checkedAt;
+    }
+
+    if (count > 0)
+        tor->anyDate = tr_time();
+
+    if (changed)
+        tr_torrentSetDirty(tor);
+
+    tr_free(items);
+}
+
+struct verify_drain_data
+{
+    tr_session* session;
+    int torrentId;
+};
+
+static void verifyDrainEvent(void* vdata)
+{
+    struct verify_drain_data* const data = vdata;
+
+    tr_sessionLock(data->session);
+    tr_torrent* const tor = tr_torrentFindFromId(data->session, data->torrentId);
+    if (tor != NULL)
+        tr_verifyApplyPending(tor);
+    tr_sessionUnlock(data->session);
+
+    tr_free(data);
+}
+
+ /* hand results to the event thread every 2 s */
+#define VERIFY_DRAIN_INTERVAL_NS (2ULL * 1000 * 1000 * 1000)
+#define VERIFY_PENDING_INITIAL_ALLOC 1024
+
+static void verifyPostResult(tr_torrent* tor, tr_piece_index_t piece, bool has)
+{
+    tr_lock* const lock = getVerifyLock();
+    uint64_t const nowNs = tr_raw_time_nsec();
+    bool post = false;
+
+    tr_lockLock(lock);
+
+    if (tor->verifyPendingCount == 0)
+    {
+        tor->verifyPendingCheckedAt = tr_time();
+        tor->verifyPendingSinceNs = nowNs;
+    }
+
+    if (tor->verifyPendingCount == tor->verifyPendingAlloc)
+    {
+        tor->verifyPendingAlloc = MAX(VERIFY_PENDING_INITIAL_ALLOC, tor->verifyPendingAlloc * 2);
+        tor->verifyPending = tr_renew(struct verify_result, tor->verifyPending, tor->verifyPendingAlloc);
+    }
+
+    tor->verifyPending[tor->verifyPendingCount].piece = piece;
+    tor->verifyPending[tor->verifyPendingCount].has = has;
+    tor->verifyPendingCount++;
+
+    /* At most one queued drain event, posted once the oldest pending result is 2 s old.
+     * Leftovers don't need an event: tr_verifyRemove and onVerifyDoneThreadFunc drain them. */
+    if (!tor->verifyDrainPosted && nowNs - tor->verifyPendingSinceNs >= VERIFY_DRAIN_INTERVAL_NS)
+    {
+        tor->verifyDrainPosted = true;
+        post = true;
+    }
+
+    tr_lockUnlock(lock);
+
+    if (post)
+    {
+        struct verify_drain_data* const data = tr_new(struct verify_drain_data, 1);
+        data->session = tor->session;
+        data->torrentId = tor->uniqueId;
+        tr_runInEventThread(tor->session, verifyDrainEvent, data);
+    }
+}
+
 /**
  * Keep at most `distance` bytes prefetched ahead of `from`. Prefetched offset is written into 
  * prefetchedTo and ensures monotonically increasing prefetch indices.
@@ -133,7 +251,7 @@ static tr_sys_file_t verifyOpenFile(tr_torrent* tor, tr_file_index_t fileIndex)
     return fd;
 }
 
-static bool verifyTorrent(tr_torrent* tor, bool* stopFlag, int sleepMsec)
+static void verifyTorrent(tr_torrent* tor, bool* stopFlag, int sleepMsec)
 {
     time_t end;
     tr_sha1_ctx_t sha;
@@ -154,8 +272,6 @@ static bool verifyTorrent(tr_torrent* tor, bool* stopFlag, int sleepMsec)
     uint64_t totalReadWaitNs = 0;
     uint64_t totalHashNs = 0;
 
-    bool changed = false;
-    bool hadPiece = false;
     time_t lastSleptAt = 0;
     uint32_t piecePos = 0; // tracks bytes into the current piece, for hasher
     tr_file_index_t fileIndex = 0;
@@ -170,6 +286,10 @@ static bool verifyTorrent(tr_torrent* tor, bool* stopFlag, int sleepMsec)
 
     sha = tr_sha1_init();
 
+    /* The only torrent state this thread writes directly. timeChecked is a plain
+     * time_t in a fixed array (no allocation), and zeroing only makes pieces
+     * "need check". The event thread's later writes for this verify are ordered
+     * after this by the verify lock taken in verifyPostResult(). */
     tr_logAddTorDbg(tor, "%s", "verifying torrent...");
     tr_torrentSetChecked(tor, 0);
 
@@ -266,7 +386,6 @@ static bool verifyTorrent(tr_torrent* tor, bool* stopFlag, int sleepMsec)
             /* if we're starting a new piece... */
             if (piecePos == 0)
             {
-                hadPiece = tr_torrentPieceIsComplete(tor, pieceIndex);
                 pieceHadRealIO = false;
             }
 
@@ -284,8 +403,6 @@ static bool verifyTorrent(tr_torrent* tor, bool* stopFlag, int sleepMsec)
             /* if we're finishing a piece... */
             if (piecePos == pieceLen)
             {
-                time_t now;
-                bool hasPiece;
                 uint8_t hash[SHA_DIGEST_LENGTH];
 
                 if (pieceHadRealIO)
@@ -294,26 +411,14 @@ static bool verifyTorrent(tr_torrent* tor, bool* stopFlag, int sleepMsec)
                 }
 
                 tr_sha1_final(sha, hash);
-                hasPiece = memcmp(hash, tor->info.pieces[pieceIndex].hash, SHA_DIGEST_LENGTH) == 0;
-
-                if (hasPiece || hadPiece)
-                {
-                    tr_torrentSetHasPiece(tor, pieceIndex, hasPiece);
-                    changed |= hasPiece != hadPiece;
-                }
-
-                tr_torrentSetPieceChecked(tor, pieceIndex);
-                now = tr_time();
-
-                if (hasPiece != hadPiece)
-                {
-                    tr_logAddTorInfo(tor, "Torrent piece #%" PRIu32 " changed after verification (%d seconds). Had %d, now %d",
-                        pieceIndex, (int)(now - begin), hadPiece, hasPiece);
-                }
-
-                tor->anyDate = now;
+                /* Hand the result to the event thread, which applies it under the
+                 * session lock (tr_verifyApplyPending). This thread must not
+                 * read or write tor->completion. */
+                verifyPostResult(tor, pieceIndex,
+                    memcmp(hash, tor->info.pieces[pieceIndex].hash, SHA_DIGEST_LENGTH) == 0);
 
                 /* Dynamically sleep based on OS capability */
+                const time_t now = tr_time();
                 if (sleepMsec > 0 && lastSleptAt != now)
                 {
                     lastSleptAt = now;
@@ -368,10 +473,10 @@ static bool verifyTorrent(tr_torrent* tor, bool* stopFlag, int sleepMsec)
     tr_sha1_final(sha, NULL);
     free(buffer);
 
-
+    const bool stopped = *stopFlag;
     // This state should usually never happen and indicates corrupted metadata.
     // They will still be re-checked since setChecked was cleared for all.
-    if (!*stopFlag && pieceIndex < tor->info.pieceCount)
+    if (!stopped && pieceIndex < tor->info.pieceCount)
     {
         tr_logAddTorErr(tor, "Verification stopped at piece #%" PRIu32 " of %" PRIu32 ": ran out of files (%" PRIu32 ").",
             pieceIndex, tor->info.pieceCount, tor->info.fileCount);
@@ -380,15 +485,17 @@ static bool verifyTorrent(tr_torrent* tor, bool* stopFlag, int sleepMsec)
     /* stopwatch */
     end = tr_time();
 
+    /* Only I/O stats here: whether pieces changed isn't known until the event
+     * thread applies the results (logged in onVerifyDoneThreadFunc / tr_verifyRemove). */
     double avgPieceTimeMs = existingPiecesVerified > 0 ?
         (double)(totalReadWaitNs + totalHashNs) / existingPiecesVerified / 1000000.0 : 0.0;
-    tr_logAddTorInfo(tor, "Verification finished. Status %d. Read %" PRIu64 " bytes in %d sec (%" PRIu64 " B/s).",
-        changed, totalBytesRead, (int)(end - begin), (uint64_t)(totalBytesRead / (0.5 + (end - begin))));
+    tr_logAddTorInfo(tor, "Verification %s after %" PRIu32 " of %" PRIu32 " pieces. Read %" PRIu64 " bytes in %d sec (%" PRIu64 " B/s).",
+        stopped ? "interrupted" : "read finished", pieceIndex, tor->info.pieceCount,
+        totalBytesRead, (int)(end - begin), (uint64_t)(totalBytesRead / (0.5 + (end - begin))));
     tr_logAddTorDbg(tor, "Avg read+hash time per piece: %.2f ms (across %" PRIu32 " read pieces).", avgPieceTimeMs,
         existingPiecesVerified);
     tr_logAddTorDbg(tor, "Read wait %" PRIu64 " ms, hash time %" PRIu64 " ms.", totalReadWaitNs / 1000000,
         totalHashNs / 1000000);
-    return changed;
 }
 
 /***
@@ -443,7 +550,6 @@ static void verifyThreadFunc(void* unused UNUSED)
 
     for (;;)
     {
-        bool changed = false;
         tr_torrent* tor;
         struct verify_node* node;
 
@@ -466,15 +572,10 @@ static void verifyThreadFunc(void* unused UNUSED)
         tr_logAddTorInfo(tor, "%s", _("Verifying torrent"));
         tr_torrentSetVerifyState(tor, TR_VERIFY_NOW);
         
-        changed = verifyTorrent(tor, &stopCurrent, sleep_msec);
+        verifyTorrent(tor, &stopCurrent, sleep_msec);
 
         tr_torrentSetVerifyState(tor, TR_VERIFY_NONE);
         TR_ASSERT(tr_isTorrent(tor));
-
-        if (!stopCurrent && changed)
-        {
-            tr_torrentSetDirty(tor);
-        }
 
         if (currentNode.callback_func != NULL)
         {
@@ -517,6 +618,8 @@ static int compareVerifyByPriorityAndSize(void const* va, void const* vb)
 void tr_verifyAdd(tr_torrent* tor, tr_verify_done_func callback_func, void* callback_data)
 {
     TR_ASSERT(tr_isTorrent(tor));
+    TR_ASSERT(tr_sessionIsLocked(tor->session));
+    tor->verifyChangedPieces = 0;
     tr_logAddTorInfo(tor, "%s", _("Queued for verification"));
 
     struct verify_node* node = tr_new(struct verify_node, 1);
@@ -544,15 +647,19 @@ static int compareVerifyByTorrent(void const* va, void const* vb)
     return a->torrent - b;
 }
 
-void tr_verifyRemove(tr_torrent* tor)
+bool tr_verifyRemove(tr_torrent* tor)
 {
     TR_ASSERT(tr_isTorrent(tor));
+    TR_ASSERT(tr_sessionIsLocked(tor->session));
 
+    bool stoppedRunning = false;
+    bool removedQueued = false;
     tr_lock* lock = getVerifyLock();
     tr_lockLock(lock);
 
     if (tor == currentNode.torrent)
     {
+        stoppedRunning = true;
         stopCurrent = true;
 
         while (stopCurrent)
@@ -570,6 +677,7 @@ void tr_verifyRemove(tr_torrent* tor)
 
         if (node != NULL)
         {
+            removedQueued = true;
             if (node->callback_func != NULL)
             {
                 (*node->callback_func)(tor, true, node->callback_data);
@@ -580,6 +688,15 @@ void tr_verifyRemove(tr_torrent* tor)
     }
 
     tr_lockUnlock(lock);
+    // Caller must hold session lock.
+    tr_verifyApplyPending(tor);
+    /* Everything the interrupted verify produced has now been applied, so the count is final. */
+    if (stoppedRunning)
+    {
+        tr_logAddTorInfo(tor, "Verification interrupted. Status %d (%" PRIu32 " piece(s) changed so far).",
+            tor->verifyChangedPieces != 0, tor->verifyChangedPieces);
+    }
+    return stoppedRunning || removedQueued;
 }
 
 void tr_verifyClose(tr_session* session UNUSED)

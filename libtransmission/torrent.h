@@ -252,6 +252,17 @@ struct tr_torrent
     bool finishedSeedingByIdle;
 
     tr_ptrArray labels;
+
+    /* guarded by the verify lock */
+    struct verify_result* verifyPending;   /* results hashed but not yet applied */
+    size_t verifyPendingCount;
+    size_t verifyPendingAlloc;
+    time_t verifyPendingCheckedAt;         /* wall-clock time, compared against file mtime */
+    uint64_t verifyPendingSinceNs;         /* monotonic time of oldest pending result */
+    bool verifyDrainPosted;                /* a drain event is already queued */
+
+    /* guarded by the session lock */
+    uint32_t verifyChangedPieces;
 };
 
 static inline tr_torrent* tr_torrentNext(tr_session* session, tr_torrent* current)

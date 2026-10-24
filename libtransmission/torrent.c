@@ -1772,6 +1772,7 @@ static void freeTorrent(tr_torrent* tor)
     tr_ptrArrayDestruct(&tor->labels, tr_free);
 
     tr_free(tor->stats);
+    tr_free(tor->verifyPending);
 
     tr_metainfoFree(inf);
     memset(tor, ~0, sizeof(tr_torrent));
@@ -1927,37 +1928,45 @@ struct verify_data
 {
     bool aborted;
     tr_torrent* tor;
+    tr_session* session;
+    int torrentId;
     tr_verify_done_func callback_func;
     void* callback_data;
 };
 
 static void onVerifyDoneThreadFunc(void* vdata)
 {
-    struct verify_data* data = vdata;
-    tr_torrent* tor = data->tor;
+    struct verify_data* const data = vdata;
+    tr_sessionLock(data->session);
+    tr_torrent* const tor = tr_torrentFindFromId(data->session, data->torrentId);
 
-    if (tor->isDeleting)
+    if (tor == NULL || tor->isDeleting)
     {
-        goto cleanup;
+        tr_sessionUnlock(data->session);
+        tr_free(data);
+        return;
     }
 
+    /* Apply leftovers, then recheck completeness in the same locked section,
+     * so a stats snapshot never sees new pieces with the old completeness. */
+    tr_verifyApplyPending(tor);
     if (!data->aborted)
     {
+        tr_logAddTorInfo(tor, "Verification finished. %" PRIu32 " piece(s) changed.", tor->verifyChangedPieces);
         tr_torrentRecheckCompleteness(tor);
     }
 
-    if (data->callback_func != NULL)
-    {
-        (*data->callback_func)(tor, data->aborted, data->callback_data);
-    }
-
-    if (!data->aborted && tor->startAfterVerify)
-    {
+    bool const startNow = !data->aborted && tor->startAfterVerify;
+    if (startNow)
         tor->startAfterVerify = false;
-        torrentStart(tor, false);
-    }
 
-cleanup:
+    tr_sessionUnlock(data->session);
+
+    /* Outside the lock. tor stays valid: it can only be freed on this thread. */
+    if (data->callback_func != NULL)
+        (*data->callback_func)(tor, data->aborted, data->callback_data);
+    if (startNow)
+        torrentStart(tor, false);
     tr_free(data);
 }
 
@@ -2024,6 +2033,8 @@ void tr_torrentVerify(tr_torrent* tor, tr_verify_done_func callback_func, void* 
     data->aborted = false;
     data->callback_func = callback_func;
     data->callback_data = callback_data;
+    data->session = tor->session;
+    data->torrentId = tor->uniqueId;
     tr_runInEventThread(tor->session, verifyTorrent, data);
 }
 
@@ -4037,8 +4048,7 @@ static void torrentRenamePath(void* vdata)
     /* The verify thread reads file names and dirs without the session lock,
      * so stop it before we rename anything (verifyTorrent() does the same).
      * Safe while holding the session lock because the verify thread never takes it. */
-    bool const wasVerifying = tor->verifyState != TR_VERIFY_NONE;
-    tr_verifyRemove(tor);
+    bool const wasVerifying = tr_verifyRemove(tor);
 
     /***
     ****

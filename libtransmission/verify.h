@@ -19,8 +19,11 @@
 
 void tr_verifyAdd(tr_torrent* tor, tr_verify_done_func callback_func, void* callback_user_data);
 
-void tr_verifyRemove(tr_torrent* tor);
+bool tr_verifyRemove(tr_torrent* tor);
 
 void tr_verifyClose(tr_session*);
+
+/* Applies results hashed but not yet applied. Caller holds the session lock. */
+void tr_verifyApplyPending(tr_torrent* tor);
 
 /* @} */
