@@ -323,7 +323,7 @@ bool trashDataFile(const char * filename, tr_error ** error)
         if (torrent != nil && torrent->fHandle != NULL)
         {
             handles[validCount] = torrent->fHandle;
-            wasStalled[validCount] = torrent->fStat != NULL && [torrent isStalled];
+            wasStalled[validCount] = [torrent isStalled];
             [validTorrents addObject: torrent];
             validCount++;
         }
