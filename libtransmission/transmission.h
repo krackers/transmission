@@ -986,7 +986,7 @@ void tr_metainfoFree(tr_info* inf);
 /** Deep-copies tor's info while holding the session lock.
  *  The caller owns the result and must release it with tr_metainfoFree().
  *  setme->pieces is always NULL. */
-void tr_torrentInfoCopy(tr_torrent const* tor, tr_info* setme);
+void tr_torrentMetaInfoCopy(tr_torrent const* tor, tr_info* setme);
 
 /**
  * Instantiate a single torrent.

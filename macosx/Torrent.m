@@ -2086,7 +2086,7 @@ done:
 - (void) refreshMetaInfo
 {
     tr_info fresh;
-    tr_torrentInfoCopy(fHandle, &fresh);
+    tr_torrentMetaInfoCopy(fHandle, &fresh);
     tr_metainfoFree(&fInfo); // safe on the zero-filled struct from alloc
     fInfo = fresh;
 }
