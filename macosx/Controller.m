@@ -4485,73 +4485,73 @@ const NSString* kTemplateIcons[] = {
 
 - (void) rpcCallback: (tr_rpc_callback_type) type forTorrentStruct: (struct tr_torrent *) torrentStruct
 {
-    @autoreleasepool
-    {
-        //get the torrent
-        __block Torrent * torrent = nil;
-        if (torrentStruct != NULL && (type != TR_RPC_TORRENT_ADDED && type != TR_RPC_SESSION_CHANGED && type != TR_RPC_SESSION_CLOSE))
-        {
-            [fTorrents enumerateObjectsWithOptions: NSEnumerationConcurrent usingBlock: ^(Torrent * checkTorrent, NSUInteger idx, BOOL *stop) {
-                if (torrentStruct == [checkTorrent torrentStruct])
-                {
-                    torrent = checkTorrent;
-                    *stop = YES;
-                }
-            }];
+    // Runs on the libtransmission thread. Only touch torrentStruct here: this thread owns it.
+    const int torrentId = torrentStruct != NULL ? tr_torrentId(torrentStruct) : -1;
 
-            if (!torrent)
-            {
-                NSLog(@"No torrent found matching the given torrent struct from the RPC callback!");
+    dispatch_async(dispatch_get_main_queue(), ^{
+        // Session-level events, plus ADDED (which has no Torrent object yet)
+        switch (type)
+        {
+            case TR_RPC_TORRENT_ADDED:
+                [self rpcAddTorrentStruct: torrentStruct];
                 return;
-            }
+
+            case TR_RPC_SESSION_QUEUE_POSITIONS_CHANGED:
+                [self rpcUpdateQueue];
+                return;
+
+            case TR_RPC_SESSION_CHANGED:
+                [fPrefsController rpcUpdatePrefs];
+                return;
+
+            case TR_RPC_SESSION_CLOSE:
+                fQuitRequested = YES;
+                [NSApp terminate: self];
+                return;
+
+            default:
+                break;
         }
 
-        dispatch_async(dispatch_get_main_queue(), ^{
-            switch (type)
-            {
-                case TR_RPC_TORRENT_ADDED:
-                    [self rpcAddTorrentStruct: torrentStruct];
-                    break;
+        // Per-torrent events
+        Torrent * torrent = [Torrent torrentForId: torrentId];
+        if (!torrent)
+        {
+            NSLog(@"No transfer found for torrent id %d from the RPC callback (type %d)", torrentId, type);
+            return;
+        }
+        if ([fTorrents indexOfObjectIdenticalTo: torrent] == NSNotFound) {
+            NSLog(@"Not running RPC for pending torrent id %d from the RPC callback (type %d)", torrentId, type);
+            return;
+        }
 
-                case TR_RPC_TORRENT_STARTED:
-                case TR_RPC_TORRENT_STOPPED:
-                    [self rpcStartedStoppedTorrent: torrent];
-                    break;
+        switch (type)
+        {
+            case TR_RPC_TORRENT_STARTED:
+            case TR_RPC_TORRENT_STOPPED:
+                [self rpcStartedStoppedTorrent: torrent];
+                break;
 
-                case TR_RPC_TORRENT_REMOVING:
-                    [self rpcRemoveTorrent: torrent deleteData: NO];
-                    break;
+            case TR_RPC_TORRENT_REMOVING:
+                [self rpcRemoveTorrent: torrent deleteData: NO];
+                break;
 
-                case TR_RPC_TORRENT_TRASHING:
-                    [self rpcRemoveTorrent: torrent deleteData: YES];
-                    break;
+            case TR_RPC_TORRENT_TRASHING:
+                [self rpcRemoveTorrent: torrent deleteData: YES];
+                break;
 
-                case TR_RPC_TORRENT_CHANGED:
-                    [self rpcChangedTorrent: torrent];
-                    break;
+            case TR_RPC_TORRENT_CHANGED:
+                [self rpcChangedTorrent: torrent];
+                break;
 
-                case TR_RPC_TORRENT_MOVED:
-                    [self rpcMovedTorrent: torrent];
-                    break;
+            case TR_RPC_TORRENT_MOVED:
+                [self rpcMovedTorrent: torrent];
+                break;
 
-                case TR_RPC_SESSION_QUEUE_POSITIONS_CHANGED:
-                    [self rpcUpdateQueue];
-                    break;
-
-                case TR_RPC_SESSION_CHANGED:
-                    [fPrefsController rpcUpdatePrefs];
-                    break;
-
-                case TR_RPC_SESSION_CLOSE:
-                    fQuitRequested = YES;
-                    [NSApp terminate: self];
-                    break;
-
-                default:
-                    NSAssert1(NO, @"Unknown RPC command received: %d", type);
-            }
-        });
-    }
+            default:
+                NSAssert1(NO, @"Unknown RPC command received: %d", type);
+        }
+    });
 }
 
 - (void) rpcAddTorrentStruct: (struct tr_torrent *) torrentStruct
