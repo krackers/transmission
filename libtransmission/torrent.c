@@ -1612,6 +1612,7 @@ static uint64_t countFileBytesCompleted(tr_torrent const* tor, tr_file_index_t i
 tr_file_stat* tr_torrentFiles(tr_torrent const* tor, tr_file_index_t* fileCount)
 {
     TR_ASSERT(tr_isTorrent(tor));
+    tr_torrentLock(tor);
 
     tr_file_index_t const n = tor->info.fileCount;
     tr_file_stat* files = tr_new0(tr_file_stat, n);
@@ -1629,7 +1630,7 @@ tr_file_stat* tr_torrentFiles(tr_torrent const* tor, tr_file_index_t* fileCount)
     {
         *fileCount = n;
     }
-
+    tr_torrentUnlock(tor);
     return files;
 }
 
@@ -1678,16 +1679,19 @@ void tr_torrentTrackersFree(tr_tracker_stat* trackers, int trackerCount)
 void tr_torrentAvailability(tr_torrent const* tor, int8_t* tab, int size)
 {
     TR_ASSERT(tr_isTorrent(tor));
-
     if (tab != NULL && size > 0)
     {
+        tr_torrentLock(tor);
         tr_peerMgrTorrentAvailability(tor, tab, size);
+        tr_torrentUnlock(tor);
     }
 }
 
 void tr_torrentAmountFinished(tr_torrent const* tor, float* tab, int size)
 {
+    tr_torrentLock(tor);
     tr_cpGetAmountDone(&tor->completion, tab, size);
+    tr_torrentUnlock(tor);
 }
 
 static void tr_torrentResetTransferStats(tr_torrent* tor)
