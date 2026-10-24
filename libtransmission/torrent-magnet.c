@@ -295,10 +295,6 @@ void tr_torrentSetMetadataPiece(tr_torrent* tor, int piece, void const* data, in
                     tr_info info;
                     size_t infoDictLength;
 
-                    /* remove any old .torrent and .resume files */
-                    tr_sys_path_remove(path, NULL);
-                    tr_torrentRemoveResume(tor);
-
                     dbgmsg(tor, "Saving completed metadata to \"%s\"", path);
                     tr_variantMergeDicts(tr_variantDictAddDict(&newMetainfo, TR_KEY_info, 0), &infoDict);
 
@@ -314,6 +310,11 @@ void tr_torrentSetMetadataPiece(tr_torrent* tor, int piece, void const* data, in
 
                     if (success)
                     {
+                        /* Interrupt any verification (rare race) */
+                        tr_verifyRemove(tor);
+                        /* remove any old .torrent and .resume files */
+                        tr_sys_path_remove(path, NULL);
+                        tr_torrentRemoveResume(tor);
                         /* keep the new info */
                         tor->info = info;
                         tor->infoDictLength = infoDictLength;
