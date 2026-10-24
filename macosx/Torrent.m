@@ -282,6 +282,10 @@ bool trashDataFile(const char * filename, tr_error ** error)
 
     tr_torrentSetDownloadDir(fHandle, [folder UTF8String]);
 
+    //re-evaluate the exclusion for the new location
+    fTimeMachineExcludeInitialized = NO;
+    fTimeMachineExcludeLastHaveTotal = 0;
+
     fDownloadFolderDetermination = determinationType;
 }
 
