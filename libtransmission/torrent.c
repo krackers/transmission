@@ -1078,6 +1078,7 @@ static tr_parse_result torrentParseImpl(tr_ctor const* ctor, tr_info* setmeInfo,
 
     if (didParse && session != NULL && result == TR_PARSE_OK)
     {
+        tr_sessionLock(session);
         tr_torrent const* const tor = tr_torrentFindFromHash(session, setmeInfo->hash);
 
         if (tor != NULL)
@@ -1089,6 +1090,7 @@ static tr_parse_result torrentParseImpl(tr_ctor const* ctor, tr_info* setmeInfo,
                 *setme_duplicate_id = tr_torrentId(tor);
             }
         }
+        tr_sessionUnlock(session);
     }
 
     if (doFree)
@@ -1112,7 +1114,9 @@ tr_parse_result tr_torrentParse(tr_ctor const* ctor, tr_info* setmeInfo)
 tr_torrent* tr_torrentNew(tr_ctor const* ctor, int* setme_error, int* setme_duplicate_id)
 {
     TR_ASSERT(ctor != NULL);
-    TR_ASSERT(tr_isSession(tr_ctorGetSession(ctor)));
+    tr_session *session = tr_ctorGetSession(ctor);
+    TR_ASSERT(tr_isSession(session));
+    tr_sessionLock(session);
 
     size_t len;
     bool hasInfo;
@@ -1147,6 +1151,7 @@ tr_torrent* tr_torrentNew(tr_ctor const* ctor, int* setme_error, int* setme_dupl
         }
     }
 
+    tr_sessionUnlock(session);
     return tor;
 }
 
