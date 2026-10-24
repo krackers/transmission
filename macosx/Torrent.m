@@ -160,12 +160,12 @@ bool trashDataFile(const char * filename, tr_error ** error)
     return self;
 }
 
-- (id) initWithTorrentStruct: (tr_torrent *) torrentStruct location: (NSString *) location lib: (tr_session *) lib
+- (id) initWithTorrentStruct: (tr_torrent *) torrentStruct lib: (tr_session *) lib
 {
     self = [self initWithPath: nil hash: nil torrentStruct: torrentStruct magnetAddress: nil lib: lib
             groupValue: nil
             removeWhenFinishSeeding: nil
-            downloadFolder: location
+            downloadFolder: nil
             legacyIncompleteFolder: nil];
 
     return self;

@@ -4557,7 +4557,7 @@ const NSString* kTemplateIcons[] = {
 {
     // location is unused when wrapping an existing tr_torrent, and reading
     // tr_torrentGetDownloadDir() here would race with the libtransmission thread
-    Torrent * torrent = [[Torrent alloc] initWithTorrentStruct: torrentStruct location: nil lib: fLib];
+    Torrent * torrent = [[Torrent alloc] initWithTorrentStruct: torrentStruct lib: fLib];
 
     //change the location if the group calls for it (this has to wait until after the torrent is created)
     if ([[GroupsController groups] usesCustomDownloadLocationForIndex: [torrent groupValue]])
