@@ -1154,22 +1154,34 @@ tr_torrent* tr_torrentNew(tr_ctor const* ctor, int* setme_error, int* setme_dupl
 ***
 **/
 
+/**
+Anything that frees or replaces downloadDir, incompleteDir
+or info.files[].name must hold the session lock and
+call tr_verifyRemove(tor) first.
+The verify thread never takes the session lock.
+*/
 void tr_torrentSetDownloadDir(tr_torrent* tor, char const* path)
 {
     TR_ASSERT(tr_isTorrent(tor));
+
     tr_sessionLock(tor->session);
+
     if (path == NULL || tor->downloadDir == NULL || strcmp(path, tor->downloadDir) != 0)
     {
+        bool const wasVerifying = tr_verifyRemove(tor);
         tr_free(tor->downloadDir);
         tor->downloadDir = tr_strdup(path);
-
         tr_torrentMarkEdited(tor);
         tr_torrentSetDirty(tor);
+
+        if (wasVerifying)
+            tr_torrentVerify(tor, NULL, NULL); // re-queue against the new path
     }
 
     refreshCurrentDir(tor);
     tr_sessionUnlock(tor->session);
 }
+
 
 char const* tr_torrentGetDownloadDir(tr_torrent const* tor)
 {
@@ -3958,6 +3970,14 @@ static void torrentRenamePath(void* vdata)
 
     TR_ASSERT(tr_isTorrent(tor));
 
+    tr_sessionLock(tor->session);
+
+    /* The verify thread reads file names and dirs without the session lock,
+     * so stop it before we rename anything (verifyTorrent() does the same).
+     * Safe while holding the session lock because the verify thread never takes it. */
+    bool const wasVerifying = tor->verifyState != TR_VERIFY_NONE;
+    tr_verifyRemove(tor);
+
     /***
     ****
     ***/
@@ -4014,7 +4034,16 @@ static void torrentRenamePath(void* vdata)
 
     tor->anyDate = tr_time();
 
-    /* callback */
+    /* Re-check against the new paths. Do this even if the rename failed:
+     * we aborted the earlier check, so it has to run again. */
+    if (wasVerifying)
+    {
+        tr_torrentVerify(tor, NULL, NULL);
+    }
+
+    tr_sessionUnlock(tor->session);
+
+    /* callback runs outside the lock */
     if (data->callback != NULL)
     {
         (*data->callback)(tor, data->oldpath, data->newname, error, data->callback_user_data);

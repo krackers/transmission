@@ -1113,6 +1113,7 @@ char const* tr_torrentName(tr_torrent const*);
 /**
  * @brief find the location of a torrent's file by looking with and without
  *        the ".part" suffix, looking in downloadDir and incompleteDir, etc.
+ *        Only call this if it's guaranteed that nothing else will touch tor.
  * @return a newly-allocated string (that must be tr_free()d by the caller
  *         when done) that gives the location of this file on disk,
  *         or NULL if no file exists yet.
