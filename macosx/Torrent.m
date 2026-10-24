@@ -489,7 +489,10 @@ done:
 
 - (NSString *) magnetLink
 {
-    return @(tr_torrentGetMagnetLink(fHandle));
+    char *link = tr_torrentGetMagnetLink(fHandle);
+    NSString *result = link != NULL ? [NSString stringWithUTF8String: link] : nil;
+    tr_free(link);
+    return result;
 }
 
 - (CGFloat) ratio
