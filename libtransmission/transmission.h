@@ -413,7 +413,8 @@ typedef enum
     TR_RPC_TORRENT_MOVED,
     TR_RPC_SESSION_CHANGED,
     TR_RPC_SESSION_QUEUE_POSITIONS_CHANGED, /* catch potentially multiple torrents being moved in the queue */
-    TR_RPC_SESSION_CLOSE
+    TR_RPC_SESSION_CLOSE,
+    TR_RPC_TORRENT_RENAMED /* file renamed via torrent-rename-path */
 }
 tr_rpc_callback_type;
 

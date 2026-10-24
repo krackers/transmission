@@ -2071,6 +2071,15 @@ done:
     completionHandler(success);
 }
 
+- (void) reloadAfterExternalRename
+{
+    [self refreshInfo];
+    if (![self isMagnet])
+        [self createFileList];
+    fIcon = nil;
+}
+
+
 - (BOOL) shouldShowEta
 {
     if (fStat.activity == TR_STATUS_DOWNLOAD)

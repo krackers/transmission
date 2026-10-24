@@ -172,6 +172,7 @@ typedef enum {
 
 - (void) renameTorrent: (NSString *) newName completionHandler: (void (^)(BOOL didRename)) completionHandler;
 - (void) renameFileNode: (FileListNode *) node withName: (NSString *) newName completionHandler: (void (^)(BOOL didRename)) completionHandler;
+- (void) reloadAfterExternalRename;
 
 - (CGFloat) progress;
 - (CGFloat) progressDone;

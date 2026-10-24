@@ -1532,6 +1532,7 @@ static void torrentRenamePathDone(tr_torrent* tor, char const* oldpath, char con
     if (error == 0)
     {
         result = NULL;
+        notify(tor->session, TR_RPC_TORRENT_RENAMED, tor);
     }
     else
     {

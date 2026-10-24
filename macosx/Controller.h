@@ -267,6 +267,7 @@ typedef enum
 - (void) rpcStartedStoppedTorrent: (Torrent *) torrent;
 - (void) rpcChangedTorrent: (Torrent *) torrent;
 - (void) rpcMovedTorrent: (Torrent *) torrent;
+- (void) rpcRenamedTorrent: (Torrent *) torrent;
 - (void) rpcUpdateQueue;
 
 @end

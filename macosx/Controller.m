@@ -4546,6 +4546,9 @@ const NSString* kTemplateIcons[] = {
             case TR_RPC_TORRENT_MOVED:
                 [self rpcMovedTorrent: torrent];
                 break;
+            case TR_RPC_TORRENT_RENAMED:
+                [self rpcRenamedTorrent: torrent];
+                break;
 
             default:
                 NSAssert1(NO, @"Unknown RPC command received: %d", type);
@@ -4609,6 +4612,13 @@ const NSString* kTemplateIcons[] = {
 
     if ([[fTableView selectedTorrents] containsObject: torrent])
         [fInfoController updateInfoStats];
+}
+
+- (void) rpcRenamedTorrent: (Torrent *) torrent
+{
+    [torrent reloadAfterExternalRename];
+    [self fullUpdateUI];
+    [[NSNotificationCenter defaultCenter] postNotificationName: @"ResetInspector" object: self userInfo: @{ @"Torrent" : torrent }];
 }
 
 - (void) rpcUpdateQueue
