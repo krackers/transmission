@@ -127,6 +127,10 @@ struct tr_handshake
     uint32_t crypto_select;
     uint32_t crypto_provide;
     uint8_t myReq1[SHA_DIGEST_LENGTH];
+    /* VC as it will appear on the wire, i.e. ENCRYPT(VC) */
+    uint8_t encrypted_vc[VC_LENGTH];
+    /* how many bytes of PadB we've discarded while looking for VC */
+    size_t pad_b_skipped;
     handshakeDoneCB doneCB;
     void* doneUserData;
     struct event* timeout_timer;
@@ -394,10 +398,20 @@ static ReadState readYb(tr_handshake* handshake, struct evbuffer* inbuf)
     // Send out the two unencrypted messages.
     tr_peerIoWriteBuf(handshake->io, outbuf, false);
 
-    // Remaining messages are encrypted. Decryption will be initialized
-    // in readVc
+    // Remaining messages are encrypted.
     tr_cryptoEncryptInit(handshake->crypto);
     tr_peerIoSetEncryption(handshake->io, PEER_ENCRYPTION_RC4);
+
+    // Precompute ENCRYPT(VC) so readVC can find it with a plain byte search.
+    // VC is all zeroes, so its ciphertext is just the first VC_LENGTH bytes
+    // of the peer's keystream.
+    tr_cryptoDecryptInit(handshake->crypto);
+    memset(handshake->encrypted_vc, 0, VC_LENGTH);
+    // The decrypt state ends up positioned right after VC, where readCryptoSelect
+    // can continue. Note: This assumes nothing else advances decrypt state
+    // between here and  readVc.
+    tr_cryptoDecrypt(handshake->crypto, VC_LENGTH, handshake->encrypted_vc, handshake->encrypted_vc);
+    handshake->pad_b_skipped = 0;
 
     /* ENCRYPT(VC, crypto_provide, len(PadC), PadC
      * PadC is reserved for future extensions to the handshake...
@@ -431,40 +445,43 @@ static ReadState readYb(tr_handshake* handshake, struct evbuffer* inbuf)
 // https://archive.ph/POn7v
 static ReadState readVC(tr_handshake* handshake, struct evbuffer* inbuf)
 {
-    uint8_t tmp[VC_LENGTH];
-    int const key_len = VC_LENGTH;
-    uint8_t const key[VC_LENGTH] = { 0, 0, 0, 0, 0, 0, 0, 0 };
+    struct evbuffer_ptr const ptr = evbuffer_search(inbuf, (char const*)handshake->encrypted_vc, VC_LENGTH, NULL);
 
-    /* note: this works w/o having to `unwind' the buffer if
-     * we read too much, but it is pretty brute-force.
-     * it would be nice to make this cleaner. */
-     // See https://github.com/transmission/transmission/pull/3471 for
-     // possible optimization and https://github.com/transmission/transmission/pull/6025
-     // for a fix of that.
-    for (;;)
+    if (ptr.pos == -1)
     {
-        if (evbuffer_get_length(inbuf) < VC_LENGTH)
+        // No match yet. Every position that could hold a full VC has been
+        // ruled out, so drop those bytes. Keep the last VC_LENGTH - 1 bytes,
+        // because a match may straddle the next read.
+        size_t const len = evbuffer_get_length(inbuf);
+
+        if (len >= VC_LENGTH)
         {
-            dbgmsg(handshake, "not enough bytes... returning read_more");
-            return READ_LATER;
+            size_t const skip = len - (VC_LENGTH - 1);
+
+            if (handshake->pad_b_skipped + skip > PadB_MAXLEN)
+            {
+                dbgmsg(handshake, "couldn't find ENCRYPT(VC) within PadB_MAXLEN bytes");
+                return tr_handshakeDone(handshake, false);
+            }
+
+            evbuffer_drain(inbuf, skip);
+            handshake->pad_b_skipped += skip;
         }
 
-        memcpy(tmp, evbuffer_pullup(inbuf, key_len), key_len);
-        // Initialize decryption state. Note that we must re-initialize
-        // each loop since we always want to parse with a fresh crypto state.
-        tr_cryptoDecryptInit(handshake->crypto);
-        tr_cryptoDecrypt(handshake->crypto, key_len, tmp, tmp);
-
-        if (memcmp(tmp, key, key_len) == 0)
-        {
-            break;
-        }
-
-        evbuffer_drain(inbuf, 1);
+        dbgmsg(handshake, "not enough bytes... returning read_more");
+        return READ_LATER;
     }
 
+    if (handshake->pad_b_skipped + (size_t)ptr.pos > PadB_MAXLEN)
+    {
+        dbgmsg(handshake, "PadB is too long");
+        return tr_handshakeDone(handshake, false);
+    }
+
+    // Drop PadB and VC. Don't decrypt here: the decrypt state is already
+    // past VC (see readYb).
     dbgmsg(handshake, "got it!");
-    evbuffer_drain(inbuf, key_len);
+    evbuffer_drain(inbuf, (size_t)ptr.pos + VC_LENGTH);
     setState(handshake, AWAITING_CRYPTO_SELECT);
     return READ_NOW;
 }
