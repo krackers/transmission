@@ -4028,3 +4028,11 @@ void tr_torrentRenamePath(tr_torrent* tor, char const* oldpath, char const* newn
 
     tr_runInEventThread(tor->session, torrentRenamePath, data);
 }
+
+void tr_torrentInfoCopy(tr_torrent const* tor, tr_info* setme)
+{
+    TR_ASSERT(tr_isTorrent(tor));
+    tr_sessionLock(tor->session);
+    tr_metainfoCopy(setme, &tor->info);
+    tr_sessionUnlock(tor->session);
+}

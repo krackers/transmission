@@ -822,3 +822,32 @@ void tr_metainfoMigrateFile(tr_session const* session, tr_info const* info, enum
     tr_free(new_filename);
     tr_free(old_filename);
 }
+
+void tr_metainfoCopy(tr_info* dst, tr_info const* src)
+{
+    *dst = *src; /* scalars */
+    dst->name = tr_strdup(src->name);
+    dst->originalName = tr_strdup(src->originalName);
+    dst->comment = tr_strdup(src->comment);
+    dst->creator = tr_strdup(src->creator);
+    dst->torrent = tr_strdup(src->torrent);
+    /* Not copied: pieces can be MBs for big torrents and the GUI doesn't use it.
+     * tr_metainfoFree() handles NULL. */
+    dst->pieces = NULL;
+    dst->files = tr_new(tr_file, src->fileCount);
+    for (tr_file_index_t i = 0; i < src->fileCount; ++i)
+    {
+        dst->files[i] = src->files[i];
+        dst->files[i].name = tr_strdup(src->files[i].name);
+    }
+    dst->trackers = tr_new(tr_tracker_info, src->trackerCount);
+    for (unsigned int i = 0; i < src->trackerCount; ++i)
+    {
+        dst->trackers[i] = src->trackers[i];
+        dst->trackers[i].announce = tr_strdup(src->trackers[i].announce);
+        dst->trackers[i].scrape = tr_strdup(src->trackers[i].scrape);
+    }
+    dst->webseeds = tr_new(char*, src->webseedCount);
+    for (unsigned int i = 0; i < src->webseedCount; ++i)
+        dst->webseeds[i] = tr_strdup(src->webseeds[i]);
+}
