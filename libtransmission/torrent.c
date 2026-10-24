@@ -885,7 +885,7 @@ static bool hasAnyLocalData(tr_torrent const* tor)
 {
     for (tr_file_index_t i = 0; i < tor->info.fileCount; ++i)
     {
-        if (tr_torrentFindFile2(tor, i, NULL, NULL, NULL))
+        if (tr_torrentFindFileUnlocked2(tor, i, NULL, NULL, NULL))
         {
             return true;
         }
@@ -1799,7 +1799,7 @@ uint64_t tr_torrentGetCurrentSizeOnDisk(tr_torrent const* tor)
     for (tr_file_index_t i = 0; i < n; ++i)
     {
         tr_sys_path_info info;
-        char* filename = tr_torrentFindFile(tor, i);
+        char* filename = tr_torrentFindFileUnlocked(tor, i);
 
         if (filename != NULL && tr_sys_path_get_info(filename, 0, &info, NULL))
         {
@@ -2746,7 +2746,7 @@ time_t tr_torrentGetFileMTime(tr_torrent const* tor, tr_file_index_t i)
 
     if (!tr_fdFileGetCachedMTime(tor->session, tor->uniqueId, i, &mtime))
     {
-        tr_torrentFindFile2(tor, i, NULL, NULL, &mtime);
+        tr_torrentFindFileUnlocked2(tor, i, NULL, NULL, &mtime);
     }
 
     return mtime;
@@ -2964,7 +2964,7 @@ uint64_t tr_torrentGetBytesLeftToAllocate(tr_torrent const* tor)
         {
             tr_sys_path_info info;
             uint64_t const length = tor->info.files[i].length;
-            char* path = tr_torrentFindFile(tor, i);
+            char* path = tr_torrentFindFileUnlocked(tor, i);
 
             bytesLeft += length;
 
@@ -3285,7 +3285,7 @@ static void setLocation(void* vdata)
             char const* oldbase;
             tr_file const* f = &tor->info.files[i];
 
-            if (tr_torrentFindFile2(tor, i, &oldbase, &sub, NULL))
+            if (tr_torrentFindFileUnlocked2(tor, i, &oldbase, &sub, NULL))
             {
                 char* oldpath = tr_buildPath(oldbase, sub, NULL);
                 char* newpath = tr_buildPath(location, sub, NULL);
@@ -3400,7 +3400,7 @@ static void tr_torrentFileCompleted(tr_torrent* tor, tr_file_index_t fileIndex)
     /* if the torrent's current filename isn't the same as the one in the
      * metadata -- for example, if it had the ".part" suffix appended to
      * it until now -- then rename it to match the one in the metadata */
-    if (tr_torrentFindFile2(tor, fileIndex, &base, &sub, NULL))
+    if (tr_torrentFindFileUnlocked2(tor, fileIndex, &base, &sub, NULL))
     {
         if (strcmp(sub, f->name) != 0)
         {
@@ -3501,7 +3501,7 @@ static void find_file_in_dir(char const* name, char const* search_dir, char cons
     tr_free(filename);
 }
 
-bool tr_torrentFindFile2(tr_torrent const* tor, tr_file_index_t fileNum, char const** base, char** subpath, time_t* mtime)
+bool tr_torrentFindFileUnlocked2(tr_torrent const* tor, tr_file_index_t fileNum, char const** base, char** subpath, time_t* mtime)
 {
     TR_ASSERT(tr_isTorrent(tor));
     TR_ASSERT(fileNum < tor->info.fileCount);
@@ -3564,13 +3564,13 @@ bool tr_torrentFindFile2(tr_torrent const* tor, tr_file_index_t fileNum, char co
     return b != NULL;
 }
 
-char* tr_torrentFindFile(tr_torrent const* tor, tr_file_index_t fileNum)
+char* tr_torrentFindFileUnlocked(tr_torrent const* tor, tr_file_index_t fileNum)
 {
     char* subpath;
     char* ret = NULL;
     char const* base;
 
-    if (tr_torrentFindFile2(tor, fileNum, &base, &subpath, NULL))
+    if (tr_torrentFindFileUnlocked2(tor, fileNum, &base, &subpath, NULL))
     {
         ret = tr_buildPath(base, subpath, NULL);
         tr_free(subpath);
@@ -3592,7 +3592,7 @@ static void refreshCurrentDir(tr_torrent* tor)
     {
         dir = tor->incompleteDir;
     }
-    else if (!tr_torrentFindFile2(tor, 0, &dir, NULL, NULL))
+    else if (!tr_torrentFindFileUnlocked2(tor, 0, &dir, NULL, NULL))
     {
         dir = tor->incompleteDir;
     }

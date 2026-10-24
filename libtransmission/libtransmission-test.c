@@ -469,7 +469,7 @@ void libttest_zero_torrent_populate(tr_torrent* tor, bool complete)
         tr_free(dirname);
         tr_free(path);
 
-        path = tr_torrentFindFile(tor, i);
+        path = tr_torrentFindFileUnlocked(tor, i);
         TR_ASSERT(path != NULL);
         err = errno;
         TR_ASSERT(tr_sys_path_exists(path, NULL));

@@ -1119,7 +1119,7 @@ char const* tr_torrentName(tr_torrent const*);
  * @param tor the torrent whose file we're looking for
  * @param fileNum the fileIndex, in [0...tr_info.fileCount)
  */
-char* tr_torrentFindFile(tr_torrent const* tor, tr_file_index_t fileNum);
+char* tr_torrentFindFileUnlocked(tr_torrent const* tor, tr_file_index_t fileNum);
 
 /***
 ****  Torrent speed limits

@@ -34,7 +34,7 @@ static void zeroes_completeness_func(tr_torrent* torrent UNUSED, tr_completeness
 #define check_file_location(tor, i, expected_path) \
     do \
     { \
-        char* path = tr_torrentFindFile(tor, i); \
+        char* path = tr_torrentFindFileUnlocked(tor, i); \
         char* expected = expected_path; \
         check_str(path, ==, expected); \
         tr_free(expected); \

@@ -905,7 +905,7 @@ done:
     }
     else
     {
-        char * location = tr_torrentFindFile(fHandle, 0);
+        char * location = tr_torrentFindFileUnlocked(fHandle, 0);
         if (location == NULL)
             return nil;
 
@@ -930,7 +930,7 @@ done:
     }
     else
     {
-        char * location = tr_torrentFindFile(fHandle, [[node indexes] firstIndex]);
+        char * location = tr_torrentFindFileUnlocked(fHandle, [[node indexes] firstIndex]);
         if (location == NULL)
             return nil;
 

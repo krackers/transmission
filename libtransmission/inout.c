@@ -68,7 +68,7 @@ static int readOrWriteBytes(tr_session* session, tr_torrent* tor, int ioMode, tr
         char const* base;
 
         /* see if the file exists... */
-        if (!tr_torrentFindFile2(tor, fileIndex, &base, &subpath, NULL))
+        if (!tr_torrentFindFileUnlocked2(tor, fileIndex, &base, &subpath, NULL))
         {
             /* we can't read a file that doesn't exist... */
             if (!doWrite)

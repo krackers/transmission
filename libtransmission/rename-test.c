@@ -45,7 +45,7 @@ static bool testFileExistsAndConsistsOfThisString(tr_torrent const* tor, tr_file
     size_t const str_len = strlen(str);
     bool success = false;
 
-    path = tr_torrentFindFile(tor, fileIndex);
+    path = tr_torrentFindFileUnlocked(tor, fileIndex);
 
     if (path != NULL)
     {
@@ -385,11 +385,11 @@ static int test_multifile_torrent(void)
     ***/
 
     /* remove the directory Felidae/Felinae/Felis/catus */
-    str = tr_torrentFindFile(tor, 1);
+    str = tr_torrentFindFileUnlocked(tor, 1);
     check_str(str, !=, NULL);
     tr_sys_path_remove(str, NULL);
     tr_free(str);
-    str = tr_torrentFindFile(tor, 2);
+    str = tr_torrentFindFileUnlocked(tor, 2);
     check_str(str, !=, NULL);
     tr_sys_path_remove(str, NULL);
     tmp = tr_sys_path_dirname(str, NULL);
@@ -402,7 +402,7 @@ static int test_multifile_torrent(void)
 
     for (tr_file_index_t i = 1; i <= 2; ++i)
     {
-        str = tr_torrentFindFile(tor, i);
+        str = tr_torrentFindFileUnlocked(tor, i);
         check_str(str, ==, NULL);
         tr_free(str);
     }
@@ -554,7 +554,7 @@ static int test_partial_file(void)
     for (tr_file_index_t i = 0; i < 3; ++i)
     {
         char* expected = tr_buildPath(tor->currentDir, strings[i], NULL);
-        char* path = tr_torrentFindFile(tor, i);
+        char* path = tr_torrentFindFileUnlocked(tor, i);
         check_str(path, ==, expected);
         tr_free(path);
         tr_free(expected);

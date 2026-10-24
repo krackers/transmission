@@ -366,7 +366,7 @@ uint32_t tr_getBlockSize(uint32_t pieceSize);
 void tr_torrentGotBlock(tr_torrent* tor, tr_block_index_t blockIndex);
 
 /**
- * @brief Like tr_torrentFindFile(), but splits the filename into base and subpath;
+ * @brief Like tr_torrentFindFileUnlocked(), but splits the filename into base and subpath;
  *
  * If the file is found, "tr_buildPath(base, subpath, NULL)"
  * will generate the complete filename.
@@ -378,7 +378,7 @@ void tr_torrentGotBlock(tr_torrent* tor, tr_block_index_t blockIndex);
  * @param subpath on success, this pointer is assigned a newly-allocated
  *                string holding the second half of the filename.
  */
-bool tr_torrentFindFile2(tr_torrent const*, tr_file_index_t fileNo, char const** base, char** subpath, time_t* mtime);
+bool tr_torrentFindFileUnlocked2(tr_torrent const*, tr_file_index_t fileNo, char const** base, char** subpath, time_t* mtime);
 
 /* Returns a newly-allocated version of the tr_file.name string
  * that's been modified to denote that it's not a complete file yet.

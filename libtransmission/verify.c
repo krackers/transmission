@@ -126,7 +126,7 @@ static void verifyDropBehind(tr_sys_file_t fd, uint64_t offset, uint64_t length)
  */
 static tr_sys_file_t verifyOpenFile(tr_torrent* tor, tr_file_index_t fileIndex)
 {
-    char* filename = tr_torrentFindFile(tor, fileIndex);
+    char* filename = tr_torrentFindFileUnlocked(tor, fileIndex);
     tr_sys_file_t const fd = filename == NULL ? TR_BAD_SYS_FILE :
         tr_sys_file_open(filename, TR_SYS_FILE_READ | TR_SYS_FILE_SEQUENTIAL, 0, NULL);
     tr_free(filename);
