@@ -1833,18 +1833,19 @@ static bool torrentShouldQueue(tr_torrent const* tor)
 
 static void torrentStart(tr_torrent* tor, bool bypass_queue)
 {
+    tr_sessionLock(tor->session);
     switch (tr_torrentGetActivity(tor))
     {
     case TR_STATUS_SEED:
     case TR_STATUS_DOWNLOAD:
-        return; /* already started */
+        goto ret; /* already started */
         break;
 
     case TR_STATUS_SEED_WAIT:
     case TR_STATUS_DOWNLOAD_WAIT:
         if (!bypass_queue)
         {
-            return; /* already queued */
+            goto ret; /* already queued */
         }
 
         break;
@@ -1854,14 +1855,14 @@ static void torrentStart(tr_torrent* tor, bool bypass_queue)
         /* verifying right now... wait until that's done so
          * we'll know what completeness to use/announce */
         tor->startAfterVerify = true;
-        return;
+        goto ret;
         break;
 
     case TR_STATUS_STOPPED:
         if (!bypass_queue && torrentShouldQueue(tor))
         {
             torrentSetQueued(tor, true);
-            return;
+            goto ret;
         }
 
         break;
@@ -1870,11 +1871,8 @@ static void torrentStart(tr_torrent* tor, bool bypass_queue)
     /* don't allow the torrent to be started if the files disappeared */
     if (setLocalErrorIfFilesDisappeared(tor))
     {
-        return;
+        goto ret;
     }
-
-    /* otherwise, start it now... */
-    tr_sessionLock(tor->session);
 
     /* allow finished torrents to be resumed */
     if (tr_torrentIsSeedRatioDone(tor))
@@ -1892,7 +1890,7 @@ static void torrentStart(tr_torrent* tor, bool bypass_queue)
     tor->isRunning = true;
     tr_torrentSetDirty(tor);
     tr_runInEventThread(tor->session, torrentStartImpl, tor);
-
+ret:
     tr_sessionUnlock(tor->session);
 }
 
