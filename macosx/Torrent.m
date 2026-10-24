@@ -253,11 +253,27 @@ bool trashDataFile(const char * filename, tr_error ** error)
 
 - (void) closeRemoveTorrent: (BOOL) trashFiles
 {
+    if (fHandle == NULL) //already removed
+        return;
+
     //allow the file to be indexed by Time Machine
     [self setTimeMachineExclude: NO];
 
-    tr_torrentRemove(fHandle, trashFiles, trashDataFile);
+    //free now, as otherwise dealloc calls [self fileCount],
+    // which would read fInfo after libtransmission has freed it
+    if (fFileStat)
+    {
+        tr_torrentFilesFree(fFileStat, [self fileCount]);
+        fFileStat = NULL;
+    }
+
+    tr_torrent * handle = fHandle;
+    //nothing on the main thread should touch the handle after this point
+    fHandle = NULL;
+
+    tr_torrentRemove(handle, trashFiles, trashDataFile);
 }
+
 
 - (void) changeDownloadFolderBeforeUsing: (NSString *) folder determinationType: (TorrentDeterminationType) determinationType
 {
@@ -307,12 +323,10 @@ bool trashDataFile(const char * filename, tr_error ** error)
 
 + (void) updateTorrents: (NSArray *) torrents
 {
-    if (torrents == nil || [torrents count] == 0)
+    const NSUInteger count = [torrents count];
+    if (count == 0)
         return;
 
-    NSUInteger count = [torrents count];
-
-    // Prepare arrays using C allocation for performance
     tr_torrent **handles = malloc(count * sizeof(tr_torrent *));
     BOOL *wasStalled = malloc(count * sizeof(BOOL));
     NSMutableArray *validTorrents = [[NSMutableArray alloc] initWithCapacity: count];
@@ -336,14 +350,15 @@ bool trashDataFile(const char * filename, tr_error ** error)
         return;
     }
 
-    const tr_stat *stats = tr_torrentStatBatch(handles, (int)validCount);
+    tr_stat *stats = tr_torrentStatBatch(handles, (int)validCount);
     if (stats == NULL) {
-    	goto done;
+        goto done;
     }
-
     // Assign stats and post notifications
     for (NSUInteger i = 0; i < validCount; i++)
     {
+         if (stats[i].id == -1)
+                continue;
         Torrent *torrent = validTorrents[i];
         torrent->fStat = stats[i];
 

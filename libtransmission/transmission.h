@@ -1919,6 +1919,9 @@ tr_stat const* tr_torrentStat(tr_torrent* torrent);
 
 /**
  * Batch version of tr_torrentStat(). Thread-safe.
+ * Callers must not pass torrents that have been passed to
+ * tr_torrentRemove(), and all torrents are assumed
+ * to be of same session.
  * 
  * @param torrents   An array of pointers to tr_torrent
  * @param n_torrents The number of torrents in the array
