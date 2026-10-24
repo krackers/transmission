@@ -3513,49 +3513,47 @@ static void find_file_in_dir(char const* name, char const* search_dir, char cons
     tr_free(filename);
 }
 
+/* Pure path search: doesn't touch any tr_torrent, so it needs no lock.
+ * On success, *base points at download_dir or incomplete_dir, and *subpath at name or part. */
+static bool find_file(char const* name, char const* part,
+                      char const* download_dir, char const* incomplete_dir,
+                      char const** base, char const** subpath, tr_sys_path_info* file_info)
+{
+    char const* const candidates[][2] = {
+        { name, download_dir },   /* complete file in the download dir */
+        { name, incomplete_dir }, /* complete file in the incomplete dir */
+        { part, incomplete_dir }, /* .part file in the incomplete dir */
+        { part, download_dir },   /* .part file in the download dir */
+    };
+
+    *base = NULL;
+    *subpath = NULL;
+
+    for (size_t i = 0; i < TR_N_ELEMENTS(candidates) && *base == NULL; ++i)
+    {
+        if (candidates[i][1] != NULL)
+        {
+            find_file_in_dir(candidates[i][0], candidates[i][1], base, subpath, file_info);
+        }
+    }
+
+    return *base != NULL;
+}
+
+
 bool tr_torrentFindFileUnlocked2(tr_torrent const* tor, tr_file_index_t fileNum, char const** base, char** subpath, time_t* mtime)
 {
     TR_ASSERT(tr_isTorrent(tor));
     TR_ASSERT(fileNum < tor->info.fileCount);
 
-    char* part = NULL;
-    tr_file const* file;
-    char const* b = NULL;
-    char const* s = NULL;
-    tr_sys_path_info file_info;
+    char* part = tr_torrentBuildPartial(tor, fileNum);
+    char const* b;
+    char const* s;
+    tr_sys_path_info file_info = { 0 };
 
-    file = &tor->info.files[fileNum];
+    bool const found = find_file(tor->info.files[fileNum].name, part, tor->downloadDir, tor->incompleteDir,
+        &b, &s, &file_info);
 
-    /* look in the download dir... */
-    if (b == NULL)
-    {
-        find_file_in_dir(file->name, tor->downloadDir, &b, &s, &file_info);
-    }
-
-    /* look in the incomplete dir... */
-    if (b == NULL && tor->incompleteDir != NULL)
-    {
-        find_file_in_dir(file->name, tor->incompleteDir, &b, &s, &file_info);
-    }
-
-    if (b == NULL)
-    {
-        part = tr_torrentBuildPartial(tor, fileNum);
-    }
-
-    /* look for a .part file in the incomplete dir... */
-    if (b == NULL && tor->incompleteDir != NULL)
-    {
-        find_file_in_dir(part, tor->incompleteDir, &b, &s, &file_info);
-    }
-
-    /* look for a .part file in the download dir... */
-    if (b == NULL)
-    {
-        find_file_in_dir(part, tor->downloadDir, &b, &s, &file_info);
-    }
-
-    /* return the results */
     if (base != NULL)
     {
         *base = b;
@@ -3563,7 +3561,7 @@ bool tr_torrentFindFileUnlocked2(tr_torrent const* tor, tr_file_index_t fileNum,
 
     if (subpath != NULL)
     {
-        *subpath = tr_strdup(s);
+        *subpath = tr_strdup(s); /* s may point into part: copy before freeing it */
     }
 
     if (mtime != NULL)
@@ -3571,9 +3569,8 @@ bool tr_torrentFindFileUnlocked2(tr_torrent const* tor, tr_file_index_t fileNum,
         *mtime = file_info.last_modified_at;
     }
 
-    /* cleanup */
     tr_free(part);
-    return b != NULL;
+    return found;
 }
 
 char* tr_torrentFindFileUnlocked(tr_torrent const* tor, tr_file_index_t fileNum)
@@ -3587,6 +3584,21 @@ char* tr_torrentFindFileUnlocked(tr_torrent const* tor, tr_file_index_t fileNum)
         ret = tr_buildPath(base, subpath, NULL);
         tr_free(subpath);
     }
+
+    return ret;
+}
+
+char* tr_torrentFindFile(tr_torrent const* tor, tr_file_index_t fileNum)
+{
+    TR_ASSERT(tr_isTorrent(tor));
+    char* ret = NULL;
+
+    tr_sessionLock(tor->session);
+    if (fileNum < tor->info.fileCount)
+    {
+        ret = tr_torrentFindFileUnlocked(tor, fileNum);
+    }
+    tr_sessionUnlock(tor->session);
 
     return ret;
 }
@@ -3615,9 +3627,14 @@ static void refreshCurrentDir(tr_torrent* tor)
     tor->currentDir = dir;
 }
 
+static char* build_partial_name(char const* name)
+{
+    return tr_strdup_printf("%s.part", name);
+}
+
 char* tr_torrentBuildPartial(tr_torrent const* tor, tr_file_index_t fileNum)
 {
-    return tr_strdup_printf("%s.part", tor->info.files[fileNum].name);
+    return build_partial_name(tor->info.files[fileNum].name);
 }
 
 /***

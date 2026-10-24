@@ -1123,6 +1123,12 @@ char const* tr_torrentName(tr_torrent const*);
  */
 char* tr_torrentFindFileUnlocked(tr_torrent const* tor, tr_file_index_t fileNum);
 
+
+/** Like tr_torrentFindFileUnlocked but thread safe.
+ *  Returns a newly allocated absolute path to the file, or NULL if it isn't found.
+ *  Safe to call from any thread. The caller must tr_free() the result. */
+char* tr_torrentFindFile(tr_torrent const* tor, tr_file_index_t fileNum);
+
 /***
 ****  Torrent speed limits
 ****
