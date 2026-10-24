@@ -3970,6 +3970,9 @@ static void torrentRenamePath(void* vdata)
 
     TR_ASSERT(tr_isTorrent(tor));
 
+    // Lock must be held even if this is run under session thread because
+    // this is dispatched to session thread async, so should not conflict
+    // with main thread
     tr_sessionLock(tor->session);
 
     /* The verify thread reads file names and dirs without the session lock,
