@@ -1157,7 +1157,7 @@ tr_torrent* tr_torrentNew(tr_ctor const* ctor, int* setme_error, int* setme_dupl
 void tr_torrentSetDownloadDir(tr_torrent* tor, char const* path)
 {
     TR_ASSERT(tr_isTorrent(tor));
-
+    tr_sessionLock(tor->session);
     if (path == NULL || tor->downloadDir == NULL || strcmp(path, tor->downloadDir) != 0)
     {
         tr_free(tor->downloadDir);
@@ -1168,6 +1168,7 @@ void tr_torrentSetDownloadDir(tr_torrent* tor, char const* path)
     }
 
     refreshCurrentDir(tor);
+    tr_sessionUnlock(tor->session);
 }
 
 char const* tr_torrentGetDownloadDir(tr_torrent const* tor)
@@ -1183,6 +1184,17 @@ char const* tr_torrentGetCurrentDir(tr_torrent const* tor)
 
     return tor->currentDir;
 }
+
+char const* tr_torrentCopyCurrentDir(tr_torrent const* tor)
+{
+    TR_ASSERT(tr_isTorrent(tor));
+
+    tr_sessionLock(tor->session);
+    char* ret = tr_strdup(tor->currentDir);
+    tr_sessionUnlock(tor->session);
+    return ret;
+}
+
 
 void tr_torrentChangeMyPort(tr_torrent* tor)
 {

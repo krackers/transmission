@@ -302,7 +302,10 @@ bool trashDataFile(const char * filename, tr_error ** error)
 
 - (NSString *) currentDirectory
 {
-    return @(tr_torrentGetCurrentDir(fHandle));
+    char * dir = tr_torrentCopyCurrentDir(fHandle);
+    NSString * result = dir != NULL ? @(dir) : nil;
+    tr_free(dir);
+    return result;
 }
 
 - (void) getAvailability: (int8_t *) tab size: (NSInteger) size
@@ -2008,7 +2011,7 @@ done:
         [self setGroupValue: [[GroupsController groups] groupIndexForTorrent: self] determinationType: TorrentDeterminationAutomatic];
 
     //change the location if the group calls for it and it's either not already set or was set automatically before
-    if (((fDownloadFolderDetermination == TorrentDeterminationAutomatic) || !tr_torrentGetCurrentDir(fHandle)) &&
+    if (((fDownloadFolderDetermination == TorrentDeterminationAutomatic) || ![self currentDirectory]) &&
         [[GroupsController groups] usesCustomDownloadLocationForIndex: [self groupValue]])
     {
         NSString *location = [[GroupsController groups] customDownloadLocationForIndex: [self groupValue]];
