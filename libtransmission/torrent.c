@@ -1159,6 +1159,10 @@ tr_torrent* tr_torrentNew(tr_ctor const* ctor, int* setme_error, int* setme_dupl
 ***
 **/
 
+static bool isNewDownloadDir(tr_torrent* tor, char const* path) {
+    return path == NULL || tor->downloadDir == NULL || strcmp(path, tor->downloadDir) != 0;
+}
+
 /**
 Anything that frees or replaces downloadDir, incompleteDir
 or info.files[].name must hold the session lock and
@@ -1171,7 +1175,7 @@ void tr_torrentSetDownloadDir(tr_torrent* tor, char const* path)
 
     tr_sessionLock(tor->session);
 
-    if (path == NULL || tor->downloadDir == NULL || strcmp(path, tor->downloadDir) != 0)
+    if (isNewDownloadDir(tor, path))
     {
         bool const wasVerifying = tr_verifyRemove(tor);
         tr_free(tor->downloadDir);
@@ -3285,15 +3289,18 @@ static void setLocation(void* vdata)
     char const* location = data->location;
     double bytesHandled = 0;
 
+     /* The verify thread reads downloadDir, incompleteDir and files[].name without
+     * the session lock. Below we may move files, replace downloadDir and free
+     * incompleteDir, so stop it before touching any of them.*/
+    bool willTouchPaths = do_move || isNewDownloadDir(tor, location);
+    bool const wasVerifying = willTouchPaths && tr_verifyRemove(tor);
+
     tr_logAddDebug("Moving \"%s\" location from currentDir \"%s\" to \"%s\"", tr_torrentName(tor), tor->currentDir, location);
 
     tr_sys_dir_create(location, TR_SYS_DIR_CREATE_PARENTS, 0777, NULL);
 
     if (!tr_sys_path_is_same(location, tor->currentDir, NULL))
     {
-        /* bad idea to move files while they're being verified... */
-        tr_verifyRemove(tor);
-
         /* try to move the files.
          * FIXME: there are still all kinds of nasty cases, like what
          * if the target directory runs out of space halfway through... */
@@ -3354,6 +3361,10 @@ static void setLocation(void* vdata)
             tor->incompleteDir = NULL;
             tor->currentDir = tor->downloadDir;
         }
+    }
+
+    if (wasVerifying) {
+        tr_torrentVerify(tor, NULL, NULL);
     }
 
     if (data->setme_state != NULL)
