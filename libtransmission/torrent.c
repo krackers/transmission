@@ -2136,18 +2136,21 @@ static void tr_torrentDeleteLocalData(tr_torrent*, tr_fileFunc);
 static void removeTorrent(void* vdata)
 {
     struct remove_data* data = vdata;
-    tr_torrentLock(data->tor);
+    tr_torrent *tor = data->tor;
+    tr_session *session = tor->session;
+
+    tr_sessionLock(session);
 
     if (data->deleteFlag)
     {
-        tr_torrentDeleteLocalData(data->tor, data->deleteFunc);
+        tr_torrentDeleteLocalData(tor, data->deleteFunc);
     }
 
-    tr_torrentClearCompletenessCallback(data->tor);
-    closeTorrent(data->tor);
-    tr_free(data);
+    tr_torrentClearCompletenessCallback(tor);
+    closeTorrent(tor);
 
-    tr_torrentUnlock(data->tor);
+    tr_sessionUnlock(session);
+    tr_free(data);
 }
 
 void tr_torrentRemove(tr_torrent* tor, bool deleteFlag, tr_fileFunc deleteFunc)
