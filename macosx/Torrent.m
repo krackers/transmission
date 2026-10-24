@@ -600,28 +600,41 @@ done:
 
 + (BOOL) trashFile: (NSString *) path error: (NSError **) error
 {
+    NSFileManager * fileManager = [NSFileManager defaultManager];
+    NSURL * url = [NSURL fileURLWithPath: path];
+
     //attempt to move to trash
-    if (![[NSWorkspace sharedWorkspace] performFileOperation: NSWorkspaceRecycleOperation
-                                                      source: [path stringByDeletingLastPathComponent] destination: @""
-                                                       files: @[[path lastPathComponent]] tag: nil])
+    //unlike NSWorkspace's performFileOperation:,
+    // this is safe to call off the main thread (libtransmission calls us from its event thread)
+    NSError * trashError = nil;
+    if ([fileManager trashItemAtURL: url resultingItemURL: NULL error: &trashError])
+        return YES;
+
+    //only fall back to deleting outright if the volume has no Trash (e.g. network shares)
+    //any other failure (permissions, file in use, etc.) is reported rather than turned into a permanent delete
+    const BOOL volumeHasNoTrash = [[trashError domain] isEqualToString: NSCocoaErrorDomain]
+                                    && [trashError code] == NSFeatureUnsupportedError;
+    if (!volumeHasNoTrash)
     {
-        //if cannot trash, just delete it (will work if it's on a remote volume)
-        NSError * localError;
-        if (![[NSFileManager defaultManager] removeItemAtPath: path error: &localError])
-        {
-            NSLog(@"old Could not trash %@: %@", path, [localError localizedDescription]);
-            if (error != nil)
-                *error = localError;
-            return NO;
-        }
-        else
-        {
-            NSLog(@"old removed %@", path);
-        }
+        NSLog(@"Could not trash %@: %@", path, [trashError localizedDescription]);
+        if (error != nil)
+            *error = trashError;
+        return NO;
     }
 
+    NSError * removeError = nil;
+    if (![fileManager removeItemAtURL: url error: &removeError])
+    {
+        NSLog(@"Could not remove %@ (volume does not support the Trash): %@", path, [removeError localizedDescription]);
+        if (error != nil)
+            *error = removeError;
+        return NO;
+    }
+
+    NSLog(@"Removed %@ (volume does not support the Trash)", path);
     return YES;
 }
+
 
 - (void) moveTorrentDataFileTo: (NSString *) folder
 {
