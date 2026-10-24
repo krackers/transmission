@@ -1887,11 +1887,13 @@ done:
 
 - (void) startQueue
 {
+    if (fHandle == NULL) return;
     [[NSNotificationCenter defaultCenter] postNotificationName: @"UpdateQueue" object: self];
 }
 
 - (void) completenessChange: (tr_completeness) status wasRunning: (BOOL) wasRunning
 {
+    if (fHandle == NULL) return;
     [self update]; // below notification posts are synchronous (equivalent to dispatch_sync),
                    // ensure state is updated before
     switch (status)
@@ -1935,18 +1937,21 @@ done:
 
 - (void) ratioLimitHit
 {
+    if (fHandle == NULL) return;
     [self update];
     [[NSNotificationCenter defaultCenter] postNotificationName: @"TorrentFinishedSeeding" object: self];
 }
 
 - (void) idleLimitHit
 {
+    if (fHandle == NULL) return;
     [self update];
     [[NSNotificationCenter defaultCenter] postNotificationName: @"TorrentFinishedSeeding" object: self];
 }
 
 - (void) metadataRetrieved
 {
+    if (fHandle == NULL) return;
     [self update];
     [self createFileList];
 
