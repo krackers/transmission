@@ -81,39 +81,29 @@ static void dispatchToTorrent(tr_torrent * tor, void (^block)(Torrent * torrent)
     });
 }
 
-void startQueueCallback(tr_torrent * torrent, void * torrentData)
+void startQueueCallback(tr_torrent * tor, void * torrentData)
 {
-    dispatch_async(dispatch_get_main_queue(), ^{
-        [(__bridge Torrent *)torrentData startQueue];
-    });
+    dispatchToTorrent(tor, ^(Torrent * torrent) { [torrent startQueue]; });
 }
 
-void completenessChangeCallback(tr_torrent * torrent, tr_completeness status, bool wasRunning, void * torrentData)
+void completenessChangeCallback(tr_torrent * tor, tr_completeness status, bool wasRunning, void * torrentData)
 {
-    dispatch_async(dispatch_get_main_queue(), ^{
-        [(__bridge Torrent *)torrentData completenessChange: status wasRunning: wasRunning];
-    });
+    dispatchToTorrent(tor, ^(Torrent * torrent) { [torrent completenessChange: status wasRunning: wasRunning]; });
 }
 
-void ratioLimitHitCallback(tr_torrent * torrent, void * torrentData)
+void ratioLimitHitCallback(tr_torrent * tor, void * torrentData)
 {
-    dispatch_async(dispatch_get_main_queue(), ^{
-        [(__bridge Torrent *)torrentData ratioLimitHit];
-    });
+    dispatchToTorrent(tor, ^(Torrent * torrent) { [torrent ratioLimitHit]; });
 }
 
-void idleLimitHitCallback(tr_torrent * torrent, void * torrentData)
+void idleLimitHitCallback(tr_torrent * tor, void * torrentData)
 {
-    dispatch_async(dispatch_get_main_queue(), ^{
-        [(__bridge Torrent *)torrentData idleLimitHit];
-    });
+    dispatchToTorrent(tor, ^(Torrent * torrent) { [torrent idleLimitHit]; });
 }
 
-void metadataCallback(tr_torrent * torrent, void * torrentData)
+void metadataCallback(tr_torrent * tor, void * torrentData)
 {
-    dispatch_async(dispatch_get_main_queue(), ^{
-        [(__bridge Torrent *)torrentData metadataRetrieved];
-    });
+    dispatchToTorrent(tor, ^(Torrent * torrent) { [torrent metadataRetrieved]; });
 }
 
 void renameCallback(tr_torrent * torrent, const char * oldPathCharString, const char * newNameCharString, int error, void * contextInfo)
@@ -1792,11 +1782,11 @@ done:
     fTorrentId = tr_torrentId(fHandle);
     [liveTorrents() setObject: self forKey: @(fTorrentId)];
 
-    tr_torrentSetQueueStartCallback(fHandle, startQueueCallback, (__bridge void *)(self));
-    tr_torrentSetCompletenessCallback(fHandle, completenessChangeCallback, (__bridge void *)(self));
-    tr_torrentSetRatioLimitHitCallback(fHandle, ratioLimitHitCallback, (__bridge void *)(self));
-    tr_torrentSetIdleLimitHitCallback(fHandle, idleLimitHitCallback, (__bridge void *)(self));
-    tr_torrentSetMetadataCallback(fHandle, metadataCallback, (__bridge void *)(self));
+    tr_torrentSetQueueStartCallback(fHandle, startQueueCallback, NULL);
+    tr_torrentSetCompletenessCallback(fHandle, completenessChangeCallback, NULL);
+    tr_torrentSetRatioLimitHitCallback(fHandle, ratioLimitHitCallback,NULL);
+    tr_torrentSetIdleLimitHitCallback(fHandle, idleLimitHitCallback, NULL);
+    tr_torrentSetMetadataCallback(fHandle, metadataCallback, NULL);
 
     fHashString = [[NSString alloc] initWithUTF8String: fInfo->hashString];
 
