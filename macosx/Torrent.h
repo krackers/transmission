@@ -62,6 +62,7 @@ typedef enum {
     BOOL fResumeOnWake;
 
     BOOL fTimeMachineExcludeInitialized;
+    uint64_t fTimeMachineExcludeLastHaveTotal;
 }
 
 - (id) initWithPath: (NSString *) path location: (NSString *) location deleteTorrentFile: (BOOL) torrentDelete

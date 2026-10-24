@@ -374,7 +374,15 @@ bool trashDataFile(const char * filename, tr_error ** error)
 
         //when the torrent is first loaded, update the time machine exclusion
         if (!torrent->fTimeMachineExcludeInitialized)
-            [torrent updateTimeMachineExclude];
+        {
+            const uint64_t haveTotal = [torrent haveTotal];
+            // throttle retries to only when new data written
+            if (haveTotal > 0 && haveTotal != torrent->fTimeMachineExcludeLastHaveTotal)
+            {
+                torrent->fTimeMachineExcludeLastHaveTotal = haveTotal;
+                [torrent updateTimeMachineExclude];
+            }
+        }
     }
     tr_free(stats);
 
