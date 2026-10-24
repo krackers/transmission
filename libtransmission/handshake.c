@@ -127,6 +127,8 @@ struct tr_handshake
     uint32_t crypto_select;
     uint32_t crypto_provide;
     uint8_t myReq1[SHA_DIGEST_LENGTH];
+    /* how many bytes of PadA we've discarded while looking for HASH('req1', S) */
+    size_t pad_a_skipped;
     /* VC as it will appear on the wire, i.e. ENCRYPT(VC) */
     uint8_t encrypted_vc[VC_LENGTH];
     /* how many bytes of PadB we've discarded while looking for VC */
@@ -745,27 +747,42 @@ static ReadState readYa(tr_handshake* handshake, struct evbuffer* inbuf)
 static ReadState readPadA(tr_handshake* handshake, struct evbuffer* inbuf)
 {
     /* resynchronizing on HASH('req1', S) */
-    struct evbuffer_ptr ptr = evbuffer_search(inbuf, (char const*)handshake->myReq1, SHA_DIGEST_LENGTH, NULL);
+    struct evbuffer_ptr const ptr = evbuffer_search(inbuf, (char const*)handshake->myReq1, SHA_DIGEST_LENGTH, NULL);
 
-    if (ptr.pos != -1) /* match */
+    if (ptr.pos == -1)
     {
-        evbuffer_drain(inbuf, ptr.pos);
-        dbgmsg(handshake, "found it... looking setting to awaiting_crypto_provide");
-        setState(handshake, AWAITING_CRYPTO_PROVIDE);
-        return READ_NOW;
-    }
-    else
-    {
+        // Keep the last SHA_DIGEST_LENGTH - 1 bytes; a match may straddle the next read.
         size_t const len = evbuffer_get_length(inbuf);
 
-        if (len > SHA_DIGEST_LENGTH)
+        if (len >= SHA_DIGEST_LENGTH)
         {
-            evbuffer_drain(inbuf, len - SHA_DIGEST_LENGTH);
+            size_t const skip = len - (SHA_DIGEST_LENGTH - 1);
+
+            if (handshake->pad_a_skipped + skip > PadA_MAXLEN)
+            {
+                dbgmsg(handshake, "couldn't find HASH('req1', S) within PadA_MAXLEN bytes");
+                return tr_handshakeDone(handshake, false);
+            }
+
+            evbuffer_drain(inbuf, skip);
+            handshake->pad_a_skipped += skip;
         }
 
         return READ_LATER;
     }
+
+    if (handshake->pad_a_skipped + (size_t)ptr.pos > PadA_MAXLEN)
+    {
+        dbgmsg(handshake, "PadA is too long");
+        return tr_handshakeDone(handshake, false);
+    }
+
+    dbgmsg(handshake, "found HASH('req1', S)... setting to awaiting_crypto_provide");
+    evbuffer_drain(inbuf, (size_t)ptr.pos + SHA_DIGEST_LENGTH);
+    setState(handshake, AWAITING_CRYPTO_PROVIDE);
+    return READ_NOW;
 }
+
 
 static ReadState readCryptoProvide(tr_handshake* handshake, struct evbuffer* inbuf)
 {
@@ -778,16 +795,14 @@ static ReadState readCryptoProvide(tr_handshake* handshake, struct evbuffer* inb
     uint16_t padc_len = 0;
     uint32_t crypto_provide = 0;
     tr_torrent* tor;
-    size_t const needlen = SHA_DIGEST_LENGTH + /* HASH('req1', s) */
-        SHA_DIGEST_LENGTH + /* HASH('req2', SKEY) xor HASH('req3', S) */
-        VC_LENGTH + sizeof(crypto_provide) + sizeof(padc_len);
+    size_t const needlen = SHA_DIGEST_LENGTH + /* HASH('req2', SKEY) xor HASH('req3', S) */
+         VC_LENGTH + sizeof(crypto_provide) + sizeof(padc_len);
 
     if (evbuffer_get_length(inbuf) < needlen)
     {
         return READ_LATER;
     }
 
-    /* TODO: confirm they sent HASH('req1',S) here? */
     evbuffer_drain(inbuf, SHA_DIGEST_LENGTH);
 
     /* This next piece is HASH('req2', SKEY) xor HASH('req3', S) ...
