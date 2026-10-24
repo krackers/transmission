@@ -1202,7 +1202,7 @@ char const* tr_torrentGetCurrentDir(tr_torrent const* tor)
     return tor->currentDir;
 }
 
-char const* tr_torrentCopyCurrentDir(tr_torrent const* tor)
+char *tr_torrentCopyCurrentDir(tr_torrent const* tor)
 {
     TR_ASSERT(tr_isTorrent(tor));
 

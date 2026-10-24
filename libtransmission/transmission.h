@@ -1254,7 +1254,7 @@ char const* tr_torrentGetCurrentDir(tr_torrent const* tor);
  * Returns copy of current dir where torrent is. Caller
  * is responsible for freeing.
  */
-char const* tr_torrentCopyCurrentDir(tr_torrent const* tor);
+char *tr_torrentCopyCurrentDir(tr_torrent const* tor);
 
 char* tr_torrentInfoGetMagnetLink(tr_info const* inf);
 
