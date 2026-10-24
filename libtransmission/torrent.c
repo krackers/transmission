@@ -3712,6 +3712,7 @@ int tr_torrentGetQueuePosition(tr_torrent const* tor)
 
 void tr_torrentSetQueuePosition(tr_torrent* tor, int pos)
 {
+    tr_torrentLock(tor);
     int back = -1;
     tr_torrent* walk;
     int const old_pos = tor->queuePosition;
@@ -3756,18 +3757,23 @@ void tr_torrentSetQueuePosition(tr_torrent* tor, int pos)
     tor->anyDate = now;
 
     TR_ASSERT(queueIsSequenced(tor->session));
+    tr_torrentUnlock(tor);
 }
 
 void tr_torrentsQueueMoveTop(tr_torrent** torrents_in, int n)
 {
     tr_torrent** torrents = tr_memdup(torrents_in, sizeof(tr_torrent*) * n);
+    if (n > 0) {
+        tr_torrentLock(torrents[0]);
+    }
     qsort(torrents, n, sizeof(tr_torrent*), compareTorrentByQueuePosition);
-
     for (int i = n - 1; i >= 0; --i)
     {
         tr_torrentSetQueuePosition(torrents[i], 0);
     }
-
+    if (n > 0) {
+        tr_torrentUnlock(torrents[0]);
+    }
     tr_free(torrents);
 }
 
@@ -3776,13 +3782,18 @@ void tr_torrentsQueueMoveUp(tr_torrent** torrents_in, int n)
     tr_torrent** torrents;
 
     torrents = tr_memdup(torrents_in, sizeof(tr_torrent*) * n);
+    if (n > 0) {
+        tr_torrentLock(torrents[0]);
+    }
     qsort(torrents, n, sizeof(tr_torrent*), compareTorrentByQueuePosition);
 
     for (int i = 0; i < n; ++i)
     {
         tr_torrentSetQueuePosition(torrents[i], torrents[i]->queuePosition - 1);
     }
-
+    if (n > 0) {
+        tr_torrentUnlock(torrents[0]);
+    }
     tr_free(torrents);
 }
 
@@ -3791,13 +3802,18 @@ void tr_torrentsQueueMoveDown(tr_torrent** torrents_in, int n)
     tr_torrent** torrents;
 
     torrents = tr_memdup(torrents_in, sizeof(tr_torrent*) * n);
+    if (n > 0) {
+        tr_torrentLock(torrents[0]);
+    }
     qsort(torrents, n, sizeof(tr_torrent*), compareTorrentByQueuePosition);
 
     for (int i = n - 1; i >= 0; --i)
     {
         tr_torrentSetQueuePosition(torrents[i], torrents[i]->queuePosition + 1);
     }
-
+    if (n > 0) {
+        tr_torrentUnlock(torrents[0]);
+    }
     tr_free(torrents);
 }
 
@@ -3806,13 +3822,18 @@ void tr_torrentsQueueMoveBottom(tr_torrent** torrents_in, int n)
     tr_torrent** torrents;
 
     torrents = tr_memdup(torrents_in, sizeof(tr_torrent*) * n);
+    if (n > 0) {
+        tr_torrentLock(torrents[0]);
+    }
     qsort(torrents, n, sizeof(tr_torrent*), compareTorrentByQueuePosition);
 
     for (int i = 0; i < n; ++i)
     {
         tr_torrentSetQueuePosition(torrents[i], INT_MAX);
     }
-
+    if (n > 0) {
+        tr_torrentUnlock(torrents[0]);
+    }
     tr_free(torrents);
 }
 
