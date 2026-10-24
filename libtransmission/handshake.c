@@ -846,7 +846,14 @@ static ReadState readCryptoProvide(tr_handshake* handshake, struct evbuffer* inb
     tr_peerIoSetEncryption(handshake->io, PEER_ENCRYPTION_RC4);
 
     tr_peerIoReadBytes(handshake->io, inbuf, vc_in, VC_LENGTH);
-    // TODO: Verify VC_IN is all zero?
+    {
+        static uint8_t const zero_vc[VC_LENGTH] = { 0 };
+        if (memcmp(vc_in, zero_vc, VC_LENGTH) != 0)
+        {
+            dbgmsg(handshake, "peer's VC is not all zeroes");
+            return tr_handshakeDone(handshake, false);
+        }
+    }
 
     tr_peerIoReadUint32(handshake->io, inbuf, &crypto_provide);
     handshake->crypto_provide = crypto_provide;
