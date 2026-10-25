@@ -1262,7 +1262,12 @@ void tr_torrentManualUpdate(tr_torrent* tor)
 
 bool tr_torrentCanManualUpdate(tr_torrent const* tor)
 {
-    return tr_isTorrent(tor) && tor->isRunning && tr_announcerCanManualAnnounce(tor);
+    if (!tr_isTorrent(tor) || !tor->isRunning)
+        return false;
+    tr_torrentLock(tor);
+    bool canAnnounce = tr_announcerCanManualAnnounce(tor);
+    tr_torrentUnlock(tor);
+    return canAnnounce;
 }
 
 tr_info const* tr_torrentInfo(tr_torrent const* tor)
@@ -1681,8 +1686,10 @@ void tr_torrentFilesFree(tr_file_stat* files, tr_file_index_t fileCount UNUSED)
 double* tr_torrentWebSpeeds_KBps(tr_torrent const* tor, int *setmeCount)
 {
     TR_ASSERT(tr_isTorrent(tor));
-
-    return tr_peerMgrWebSpeeds_KBps(tor, setmeCount);
+    tr_torrentLock(tor);
+    double *speeds = tr_peerMgrWebSpeeds_KBps(tor, setmeCount);
+    tr_torrentUnlock(tor);
+    return speeds;
 }
 
 tr_peer_stat* tr_torrentPeers(tr_torrent const* tor, int* peerCount)
