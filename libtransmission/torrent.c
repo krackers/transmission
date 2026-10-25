@@ -1846,7 +1846,9 @@ uint64_t tr_torrentGetCurrentSizeOnDisk(tr_torrent const* tor)
     for (tr_file_index_t i = 0; i < n; ++i)
     {
         tr_sys_path_info info;
+        tr_torrentLock(tor);
         char* filename = tr_torrentFindFileUnlocked(tor, i);
+        tr_torrentUnlock(tor);
 
         if (filename != NULL && tr_sys_path_get_info(filename, 0, &info, NULL))
         {
@@ -3013,7 +3015,7 @@ void tr_torrentSetDateDone(tr_torrent* tor, time_t t)
 uint64_t tr_torrentGetBytesLeftToAllocate(tr_torrent const* tor)
 {
     TR_ASSERT(tr_isTorrent(tor));
-
+    
     uint64_t bytesLeft = 0;
 
     for (tr_file_index_t i = 0; i < tor->info.fileCount; ++i)
@@ -3022,7 +3024,9 @@ uint64_t tr_torrentGetBytesLeftToAllocate(tr_torrent const* tor)
         {
             tr_sys_path_info info;
             uint64_t const length = tor->info.files[i].length;
+            tr_torrentLock(tor);
             char* path = tr_torrentFindFileUnlocked(tor, i);
+            tr_torrentUnlock(tor);
 
             bytesLeft += length;
 
@@ -3035,6 +3039,7 @@ uint64_t tr_torrentGetBytesLeftToAllocate(tr_torrent const* tor)
             tr_free(path);
         }
     }
+    
 
     return bytesLeft;
 }
