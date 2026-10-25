@@ -1005,10 +1005,10 @@ const NSString* kTemplateIcons[] = {
 
 - (void) openMagnet: (NSString *) address
 {
-    tr_torrent * duplicateTorrent;
-    if ((duplicateTorrent = tr_torrentFindFromMagnetLink(fLib, [address UTF8String])))
+    int duplicateTorrentId = -1;
+    if ((duplicateTorrentId = tr_torrentFindIdFromMagnetLink(fLib, [address UTF8String])) != -1)
     {
-        NSString * name = [[Torrent torrentForId: tr_torrentId(duplicateTorrent)] name];
+        NSString * name = [[Torrent torrentForId: duplicateTorrentId] name];
         [self duplicateOpenMagnetAlert: address transferName: name];
         return;
     }

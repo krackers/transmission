@@ -123,6 +123,20 @@ tr_torrent* tr_torrentFindFromMagnetLink(tr_session* session, char const* magnet
     return tor;
 }
 
+int tr_torrentFindIdFromMagnetLink(tr_session* session, char const* magnet)
+{
+    tr_sessionLock(session);
+    int retId = -1;
+    tr_torrent *tor = tr_torrentFindFromMagnetLink(session, magnet);
+    if (tor == NULL) {
+        goto done;
+    }
+    retId = tr_torrentId(tor);
+done:
+    tr_sessionUnlock(session);
+    return retId;
+}
+
 tr_torrent* tr_torrentFindFromObfuscatedHash(tr_session* session, uint8_t const* obfuscatedTorrentHash)
 {
     tr_torrent* tor = NULL;

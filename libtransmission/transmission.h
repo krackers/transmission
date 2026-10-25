@@ -1105,7 +1105,7 @@ tr_torrent* tr_torrentFindFromHash(tr_session* session, uint8_t const* hash);
 
 /** @brief Convenience function similar to tr_torrentFindFromHash() */
 tr_torrent* tr_torrentFindFromMagnetLink(tr_session* session, char const* link);
-
+int tr_torrentFindIdFromMagnetLink(tr_session* session, char const* magnet)
 /**
  * @return this torrent's name.
  */
