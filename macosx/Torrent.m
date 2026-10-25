@@ -306,6 +306,9 @@ bool trashDataFile(const char * filename, tr_error ** error)
 
 - (NSString *) currentDirectory
 {
+    if (!fHandle) {
+        return nil;
+    }
     char * dir = tr_torrentCopyCurrentDir(fHandle);
     NSString * result = dir != NULL ? @(dir) : nil;
     tr_free(dir);
@@ -314,11 +317,18 @@ bool trashDataFile(const char * filename, tr_error ** error)
 
 - (void) getAvailability: (int8_t *) tab size: (NSInteger) size
 {
+    if (!handle) {
+        *tab = 0;
+        return;
+    }
     tr_torrentAvailability(fHandle, tab, size);
 }
 
 - (void) getAmountFinished: (float *) tab size: (NSInteger) size
 {
+    if (!fHandle) {
+        *tab = 0;
+    }
     tr_torrentAmountFinished(fHandle, tab, size);
 }
 
@@ -510,11 +520,15 @@ static void statBatchDone(tr_stat * stats, int n, void * ctx) // invoked from li
 
 - (BOOL) canManualAnnounce
 {
+    if (!fHandle)
+        return false;
     return tr_torrentCanManualUpdate(fHandle);
 }
 
 - (void) resetCache
 {
+    if (!fHandle)
+        return;
     tr_torrentVerify(fHandle, NULL, NULL);
     [self update];
 }
@@ -526,6 +540,8 @@ static void statBatchDone(tr_stat * stats, int n, void * ctx) // invoked from li
 
 - (NSString *) magnetLink
 {
+    if (!fHandle)
+        return nil;
     char *link = tr_torrentGetMagnetLink(fHandle);
     NSString *result = link != NULL ? [NSString stringWithUTF8String: link] : nil;
     tr_free(link);
@@ -928,6 +944,8 @@ static void statBatchDone(tr_stat * stats, int n, void * ctx) // invoked from li
 
 - (NSString *) dataLocation
 {
+    if (!fHandle)
+        return nil;
     if ([self isMagnet])
         return nil;
 
@@ -1091,6 +1109,9 @@ static void statBatchDone(tr_stat * stats, int n, void * ctx) // invoked from li
 
 - (NSArray *) peers
 {
+    if (!fHandle) {
+        return @[];
+    }
     int totalPeers;
     tr_peer_stat * peers = tr_torrentPeers(fHandle, &totalPeers);
 
@@ -1132,6 +1153,9 @@ static void statBatchDone(tr_stat * stats, int n, void * ctx) // invoked from li
 
 - (NSArray *) webSeeds
 {
+    if (!fHandle) {
+        return @[];
+    }
     NSMutableArray * webSeeds = [NSMutableArray arrayWithCapacity: fInfo.webseedCount];
 
     double * dlSpeeds = tr_torrentWebSpeeds_KBps(fHandle);
@@ -2125,6 +2149,9 @@ static void statBatchDone(tr_stat * stats, int n, void * ctx) // invoked from li
 
 - (void) refreshMetaInfo
 {
+    if (!fHandle) {
+        return;
+    }
     tr_info fresh;
     tr_torrentMetaInfoCopy(fHandle, &fresh);
     tr_metainfoFree(&fInfo); // safe on the zero-filled struct from alloc
