@@ -360,7 +360,7 @@ bool trashDataFile(const char * filename, tr_error ** error)
             validCount++;
         }
     }
-    
+
     if (validCount == 0)
     {
         free(handles);
@@ -368,7 +368,13 @@ bool trashDataFile(const char * filename, tr_error ** error)
         return;
     }
 
-    tr_stat *stats = tr_torrentStatBatch(handles, (int)validCount);
+
+    int * ids = malloc(count * sizeof(int));
+    for (NSUInteger i = 0; i < count; i++)
+        ids[i] = [(Torrent *)torrents[i] torrentId];
+    tr_stat * stats = tr_torrentStatBatchById(((Torrent *)torrents[0])->fSession, ids, (int)count);
+    free(ids);
+
     if (stats == NULL) {
         goto done;
     }
@@ -1750,7 +1756,7 @@ done:
         return nil;
 
     fDefaults = [NSUserDefaults standardUserDefaults];
-
+    fSession = lib;
     if (torrentStruct)
         fHandle = torrentStruct;
     else

@@ -1532,31 +1532,25 @@ tr_stat const* tr_torrentStat(tr_torrent* tor) {
     return tor->stats;
 }
 
-tr_stat* tr_torrentStatBatch(tr_torrent* const* torrents, int n_torrents)
+tr_stat* tr_torrentStatBatchById(tr_session* session, int const* ids, int n)
 {
-    tr_stat* ret = NULL;
+    TR_ASSERT(tr_isSession(session));
+    if (n <= 0 || ids == NULL)
+        return NULL;
 
-    if (n_torrents > 0 && torrents != NULL && tr_isTorrent(torrents[0]))
+    tr_stat* ret = tr_new0(tr_stat, n);
+    tr_sessionLock(session);
+
+    for (int i = 0; i < n; ++i)
     {
-        /* All torrents belong to the same session, grab the session from the first one */
-        tr_session* session = torrents[0]->session;
-        
-        /* caller must tr_free() this later */
-        ret = tr_new0(tr_stat, n_torrents);
-
-        tr_sessionLock(session);
-        for (int i = 0; i < n_torrents; ++i)
-        {
-            if (tr_isTorrent(torrents[i]))
-            {
-                tr_torrentStatUnlocked(torrents[i], &ret[i]);
-            } else {
-                ret[i].id = -1; // sentinel value
-            }
-        }
-        tr_sessionUnlock(session);
+        tr_torrent* tor = tr_torrentFindFromId(session, ids[i]);
+        if (tor != NULL && !tor->isDeleting)
+            tr_torrentStatUnlocked(tor, &ret[i]);
+        else
+            ret[i].id = -1; /* sentinel: removed or being removed */
     }
 
+    tr_sessionUnlock(session);
     return ret;
 }
 

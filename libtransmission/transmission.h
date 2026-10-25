@@ -1942,13 +1942,14 @@ tr_stat const* tr_torrentStat(tr_torrent* torrent);
  * tr_torrentRemove(), and all torrents are assumed
  * to be of same session.
  * 
- * @param torrents   An array of pointers to tr_torrent
- * @param n_torrents The number of torrents in the array
+ * @param session    Session in which torrents live
+ * @param ids        Array of Torrent IDs
+ * @param n          Size of torrent ID array
  * @return           A dynamically allocated array of tr_stat struct
  *                   corresponding to snapshot of torrent state. 
  *                   Caller repsonsible for freeing the returned array using tr_free().
  */
-tr_stat const* tr_torrentStatBatch(tr_torrent* const* torrents, int n_torrents);
+tr_stat* tr_torrentStatBatchById(tr_session* session, int const* ids, int n);
 
 /** Like tr_torrentStat(), but only recalculates the statistics if it's
     been longer than a second since they were last calculated. This can

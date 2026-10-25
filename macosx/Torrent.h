@@ -37,6 +37,7 @@ typedef enum {
 @interface Torrent : NSObject <NSCopying, QLPreviewItem>
 {
     tr_torrent * fHandle;
+    tr_session* fSession;
     const tr_info fInfo;
     const tr_stat fStat;
 
