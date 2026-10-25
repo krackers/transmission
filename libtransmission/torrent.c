@@ -1554,6 +1554,33 @@ tr_stat* tr_torrentStatBatchById(tr_session* session, int const* ids, int n)
     return ret;
 }
 
+struct stat_batch_data
+{
+    tr_session* session;
+    int* ids;
+    int n;
+    tr_stat_batch_func func;
+    void* user_data;
+};
+static void statBatchByIdImpl(void* vdata)
+{
+    struct stat_batch_data* d = vdata;
+    tr_stat* stats = tr_torrentStatBatchById(d->session, d->ids, d->n);
+    d->func(stats, d->n, d->user_data);
+    tr_free(d->ids);
+    tr_free(d);
+}
+void tr_torrentStatBatchByIdAsync(tr_session* session, int const* ids, int n, tr_stat_batch_func func, void* user_data)
+{
+    struct stat_batch_data* d = tr_new0(struct stat_batch_data, 1);
+    d->session = session;
+    d->ids = tr_memdup(ids, sizeof(int) * n);
+    d->n = n;
+    d->func = func;
+    d->user_data = user_data;
+    tr_runInEventThread(session, statBatchByIdImpl, d);
+}
+
 /***
 ****
 ***/

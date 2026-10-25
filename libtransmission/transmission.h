@@ -1951,6 +1951,13 @@ tr_stat const* tr_torrentStat(tr_torrent* torrent);
  */
 tr_stat* tr_torrentStatBatchById(tr_session* session, int const* ids, int n);
 
+typedef void (*tr_stat_batch_func)(tr_stat* stats, int n, void* user_data);
+/**
+ * Async version of stat batch by id, with callback called from the event thread.
+ * User responsible for freeing tr_stat* stats as before.
+ */
+void tr_torrentStatBatchByIdAsync(tr_session* session, int const* ids, int n, tr_stat_batch_func func, void* user_data);
+
 /** Like tr_torrentStat(), but only recalculates the statistics if it's
     been longer than a second since they were last calculated. This can
     reduce the CPU load if you're calling tr_torrentStat() frequently.
