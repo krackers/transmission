@@ -687,6 +687,7 @@ const NSString* kTemplateIcons[] = {
 {
     if (!fQuitRequested && [fDefaults boolForKey: @"CheckQuit"])
     {
+        [Torrent updateTorrents: fTorrents];
         NSInteger active = 0, downloading = 0;
         for (Torrent * torrent  in fTorrents)
             if ([torrent isActive] && ![torrent isStalled])
@@ -1809,10 +1810,36 @@ const NSString* kTemplateIcons[] = {
 
 - (void) updateUI
 {
+    if (fQuitting)
+        return;
+    if (fStatsRefreshInFlight)
+    {
+        fStatsRefreshPending = YES;
+        return;
+    }
+
+    fStatsRefreshInFlight = YES;
+    fStatsRefreshPending = NO;
+    [Torrent updateTorrentsAsync: fTorrents completion: ^(BOOL filterInputsChanged) {
+        fStatsRefreshInFlight = NO;
+        if (fQuitting)
+            return;
+        [self redisplayUI];
+        if (filterInputsChanged) {
+            [self updateForStateChange];
+        }
+        // Ensure that a call to updateUI made while waiting
+        // for a callback immediately triggers another update
+        if (fStatsRefreshPending)
+            [self updateUI];
+    }];
+}
+
+
+- (void) redisplayUI
+{
     CGFloat dlRate = 0.0, ulRate = 0.0;
     BOOL anyCompleted = NO;
-    // Batch update all torrents
-    [Torrent updateTorrents: fTorrents];
 
     for (Torrent *torrent in fTorrents)
     {
@@ -1843,13 +1870,21 @@ const NSString* kTemplateIcons[] = {
     [fBadger updateBadgeWithDownload: dlRate upload: ulRate];
 }
 
+// Re-runs everything that depends on torrent activity / stalled state:
+// filtering and counts, plus the toolbar's pause/resume validation
+- (void) updateForStateChange
+{
+    [self applyFilter];
+    [[fWindow toolbar] validateVisibleItems];
+}
+
 #warning can this be removed or refined?
 - (void) fullUpdateUI
 {
-    [self updateUI];
-    [self applyFilter];
-    [[fWindow toolbar] validateVisibleItems];
+    [self redisplayUI]; // uses possibly stale fStat
+    [self updateForStateChange];
     [self updateTorrentHistory];
+    [self updateUI]; // kick off a new refresh if needed
 }
 
 - (void) setBottomCountText: (BOOL) filtering

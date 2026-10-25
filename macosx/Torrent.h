@@ -38,8 +38,8 @@ typedef enum {
 {
     tr_torrent * fHandle;
     tr_session* fSession;
-    const tr_info fInfo;
-    const tr_stat fStat;
+    tr_info fInfo;
+    tr_stat fStat;
 
     NSUserDefaults * fDefaults;
 
@@ -58,6 +58,8 @@ typedef enum {
 
     NSInteger fGroupValue;
     int fTorrentId;
+    uint64_t fStatSeq;
+    BOOL fStatValid;
     TorrentDeterminationType fGroupValueDetermination;
 
     TorrentDeterminationType fDownloadFolderDetermination;
@@ -91,6 +93,7 @@ typedef enum {
 // Updates one or more torrents by refreshing their libtransmission stats.
 // Prefer using this batch method when updating many torrents at once.
 + (void) updateTorrents: (NSArray *) torrents;
++ (void) updateTorrentsAsync: (NSArray *) torrents completion: (void (^)(BOOL)) completion;
 - (void) update;
 - (void) refreshMetaInfo;
 

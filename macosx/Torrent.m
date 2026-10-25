@@ -34,6 +34,10 @@
 
 #define ETA_IDLE_DISPLAY_SEC (2*60)
 
+// Accessed from main thread only
+// Sequence number to avoid writing stale stat result on delayed callback
+static uint64_t gStatSeq;
+
 @interface Torrent (Private)
 
 - (id) initWithPath: (NSString *) path hash: (NSString *) hashString torrentStruct: (tr_torrent *) torrentStruct
@@ -339,80 +343,107 @@ bool trashDataFile(const char * filename, tr_error ** error)
     [Torrent updateTorrents: @[ self ]];
 }
 
+- (bool) applyStat: (const tr_stat *) stat
+{
+    const BOOL hadStat = fStatValid;
+    const tr_torrent_activity oldActivity = fStat.activity;
+    const BOOL wasStalled = fStat.isStalled;
+
+    fStat = *stat;
+    fStatValid = YES;
+
+    //when the torrent is first loaded, update the time machine exclusion
+    if (!fTimeMachineExcludeInitialized)
+    {
+        const uint64_t haveTotal = [self haveTotal];
+        // throttle retries to only when new data written
+        if (haveTotal > 0 && haveTotal != fTimeMachineExcludeLastHaveTotal)
+        {
+            fTimeMachineExcludeLastHaveTotal = haveTotal;
+            [self updateTimeMachineExclude];
+        }
+    }
+    bool changed = hadStat && (oldActivity != fStat.activity || wasStalled != fStat.isStalled);
+    return changed;
+}
+
 + (void) updateTorrents: (NSArray *) torrents
 {
     const NSUInteger count = [torrents count];
     if (count == 0)
         return;
 
-    tr_torrent **handles = malloc(count * sizeof(tr_torrent *));
-    BOOL *wasStalled = malloc(count * sizeof(BOOL));
-    NSMutableArray *validTorrents = [[NSMutableArray alloc] initWithCapacity: count];
-
-    NSUInteger validCount = 0;
-    for (Torrent *torrent in torrents)
-    {
-        if (torrent != nil && torrent->fHandle != NULL)
-        {
-            handles[validCount] = torrent->fHandle;
-            wasStalled[validCount] = [torrent isStalled];
-            [validTorrents addObject: torrent];
-            validCount++;
-        }
-    }
-
-    if (validCount == 0)
-    {
-        free(handles);
-        free(wasStalled);
-        return;
-    }
-
-
     int * ids = malloc(count * sizeof(int));
+    // No need to check for "valid" torrents since we're passing ID and 
+    // libtransmission returns -1 for IDs that have been removed
     for (NSUInteger i = 0; i < count; i++)
         ids[i] = [(Torrent *)torrents[i] torrentId];
     tr_stat * stats = tr_torrentStatBatchById(((Torrent *)torrents[0])->fSession, ids, (int)count);
     free(ids);
 
-    if (stats == NULL) {
-        goto done;
-    }
-    // Assign stats and post notifications
-    for (NSUInteger i = 0; i < validCount; i++)
-    {
-         if (stats[i].id == -1)
-                continue;
-        Torrent *torrent = validTorrents[i];
-        torrent->fStat = stats[i];
+    if (stats == NULL)
+        return;
 
-        //make sure the "active" filter is updated when stalled-ness changes
-        if (wasStalled[i] != [torrent isStalled])
-        {
+    // Assign stats and post notifications
+    for (NSUInteger i = 0; i < count; i++)
+    {
+        if (stats[i].id == -1)
+            continue; // skip invalid stats
+
+        Torrent * torrent = torrents[i];
+        BOOL changed = [torrent applyStat: &stats[i]];
+        torrent->fStatSeq = ++gStatSeq;
+        if (changed) {
             //posting asynchronously with coalescing to prevent stack overflow on lots of torrents changing state at the same time
             [[NSNotificationQueue defaultQueue] enqueueNotification: [NSNotification notificationWithName: @"UpdateQueue" object: torrent]
                                                        postingStyle: NSPostASAP
                                                        coalesceMask: NSNotificationCoalescingOnName
                                                            forModes: nil];
         }
-
-        //when the torrent is first loaded, update the time machine exclusion
-        if (!torrent->fTimeMachineExcludeInitialized)
-        {
-            const uint64_t haveTotal = [torrent haveTotal];
-            // throttle retries to only when new data written
-            if (haveTotal > 0 && haveTotal != torrent->fTimeMachineExcludeLastHaveTotal)
-            {
-                torrent->fTimeMachineExcludeLastHaveTotal = haveTotal;
-                [torrent updateTimeMachineExclude];
-            }
-        }
     }
-    tr_free(stats);
 
-done:
-    free(handles);
-    free(wasStalled);
+    tr_free(stats);
+}
+
+static void statBatchDone(tr_stat * stats, int n, void * ctx) // invoked from libtransmission thread
+{
+    void (^apply)(tr_stat *, int) = (__bridge_transfer void (^)(tr_stat *, int))ctx;
+    dispatch_async(dispatch_get_main_queue(), ^{
+        apply(stats, n);
+        tr_free(stats);
+    });
+}
++ (void) updateTorrentsAsync: (NSArray *) torrents completion: (void (^)(BOOL filterInputsChanged)) completion
+{
+    const NSUInteger n = [torrents count];
+    if (n == 0)
+    {
+        completion(NO);
+        return;
+    }
+    const uint64_t reqSeq = ++gStatSeq;
+    int * ids = malloc(n * sizeof(int));
+
+    for (NSUInteger i = 0; i < n; i++)
+        ids[i] = [(Torrent *)torrents[i] torrentId];
+
+    void (^apply)(tr_stat *, int) = ^(tr_stat * stats, int count) {
+        BOOL changed = NO;
+        for (int i = 0; i < count; i++)
+        {
+            if (stats[i].id == -1)
+                continue;
+
+            Torrent * torrent = [Torrent torrentForId: stats[i].id];
+            if (!torrent || torrent->fStatSeq > reqSeq)
+                continue;
+
+            changed |= [torrent applyStat: &stats[i]];
+        }
+        completion(changed);
+    };
+    tr_torrentStatBatchByIdAsync(((Torrent *)torrents[0])->fSession, ids, (int)n, statBatchDone, (__bridge_retained void *)[apply copy]);
+    free(ids);
 }
 
 - (void) startTransferIgnoringQueue: (BOOL) ignoreQueue
@@ -1932,6 +1963,7 @@ done:
 - (void) startQueue
 {
     if (fHandle == NULL) return;
+    [self update];
     [[NSNotificationCenter defaultCenter] postNotificationName: @"UpdateQueue" object: self];
 }
 
