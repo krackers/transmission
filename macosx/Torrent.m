@@ -1726,20 +1726,7 @@ done:
 
 - (NSString *) trackerSortKey
 {
-    int count;
-    tr_tracker_stat * stats = tr_torrentTrackers(fHandle, &count);
-
-    NSString * best = nil;
-
-    for (int i=0; i < count; ++i)
-    {
-        NSString * tracker = @(stats[i].host);
-        if (!best || [tracker localizedCaseInsensitiveCompare: best] == NSOrderedAscending)
-            best = tracker;
-    }
-
-    tr_torrentTrackersFree(stats, count);
-    return best;
+   return fTrackerSortKey;
 }
 
 - (NSURL *) previewItemURL
@@ -2073,7 +2060,7 @@ done:
 
 - (void) reloadAfterExternalRename
 {
-    [self refreshInfo];
+    [self refreshMetaInfo];
     if (![self isMagnet])
         [self createFileList];
     fIcon = nil;
@@ -2104,6 +2091,25 @@ done:
     tr_torrentMetaInfoCopy(fHandle, &fresh);
     tr_metainfoFree(&fInfo); // safe on the zero-filled struct from alloc
     fInfo = fresh;
+
+    fTrackerSortKey = [self computeTrackerSortKey];
+}
+
+- (NSString *) computeTrackerSortKey {
+    NSString * best = nil;
+    for (unsigned int i = 0; i < fInfo.trackerCount; i++)
+    {
+        const char * announceC = fInfo.trackers[i].announce;
+        if (announceC == NULL)
+            continue;
+        NSString * announce = [NSString stringWithUTF8String: announceC];
+        if (announce == nil) // invalid UTF-8
+            continue;
+        NSString * host = [[NSURL URLWithString: announce] host] ?: announce;
+        if (!best || [host localizedCaseInsensitiveCompare: best] == NSOrderedAscending)
+            best = host;
+    }
+    return best ?: @"";
 }
 
 - (NSString *) etaString

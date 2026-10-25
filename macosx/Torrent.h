@@ -51,6 +51,7 @@ typedef enum {
 
     NSIndexSet * fPreviousFinishedIndexes;
     NSDate * fPreviousFinishedIndexesDate;
+    NSString * fTrackerSortKey;
 
     BOOL fRemoveWhenFinishSeeding;
 
