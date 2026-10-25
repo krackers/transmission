@@ -2798,7 +2798,7 @@ uint64_t tr_peerMgrGetDesiredAvailable(tr_torrent const* tor)
     return desiredAvailable;
 }
 
-double* tr_peerMgrWebSpeeds_KBps(tr_torrent const* tor)
+double* tr_peerMgrWebSpeeds_KBps(tr_torrent const* tor, int *setmeCount)
 {
     TR_ASSERT(tr_isTorrent(tor));
 
@@ -2825,7 +2825,8 @@ double* tr_peerMgrWebSpeeds_KBps(tr_torrent const* tor)
             ret[i] = -1.0;
         }
     }
-
+    if (setmeCount)
+        *setmeCount = n;
     return ret;
 }
 

@@ -1664,11 +1664,11 @@ void tr_torrentFilesFree(tr_file_stat* files, tr_file_index_t fileCount UNUSED)
 ****
 ***/
 
-double* tr_torrentWebSpeeds_KBps(tr_torrent const* tor)
+double* tr_torrentWebSpeeds_KBps(tr_torrent const* tor, int *setmeCount)
 {
     TR_ASSERT(tr_isTorrent(tor));
 
-    return tr_peerMgrWebSpeeds_KBps(tor);
+    return tr_peerMgrWebSpeeds_KBps(tor, setmeCount);
 }
 
 tr_peer_stat* tr_torrentPeers(tr_torrent const* tor, int* peerCount)

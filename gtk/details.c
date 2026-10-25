@@ -1656,7 +1656,7 @@ static void refreshWebseedList(struct DetailsImpl* di, tr_torrent** torrents, in
     {
         tr_torrent* tor = torrents[i];
         tr_info const* inf = tr_torrentInfo(tor);
-        double* speeds_KBps = tr_torrentWebSpeeds_KBps(tor);
+        double* speeds_KBps = tr_torrentWebSpeeds_KBps(tor, NULL);
 
         for (unsigned int j = 0; j < inf->webseedCount; ++j)
         {

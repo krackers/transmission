@@ -1567,7 +1567,7 @@ void tr_torrentTrackersFree(tr_tracker_stat* trackerStats, int trackerCount);
  *         return -1 instead of 0 KiB/s.
  *         NOTE: always free this array with tr_free() when you're done with it.
  */
-double* tr_torrentWebSpeeds_KBps(tr_torrent const* torrent);
+double* tr_torrentWebSpeeds_KBps(tr_torrent const* torrent, int *sizeOut);
 
 typedef struct tr_file_stat
 {

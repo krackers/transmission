@@ -1158,9 +1158,11 @@ static void statBatchDone(tr_stat * stats, int n, void * ctx) // invoked from li
     }
     NSMutableArray * webSeeds = [NSMutableArray arrayWithCapacity: fInfo.webseedCount];
 
-    double * dlSpeeds = tr_torrentWebSpeeds_KBps(fHandle);
-
-    for (NSInteger i = 0; i < fInfo.webseedCount; i++)
+    // fInfo might be stale metadata, so always compare to min.
+    int size;
+    double * dlSpeeds = tr_torrentWebSpeeds_KBps(fHandle, &size);
+    size = MIN(fInfo.webseedCount, size);
+    for (NSInteger i = 0; i < size; i++)
     {
         NSMutableDictionary * dict = [NSMutableDictionary dictionaryWithCapacity: 3];
 
