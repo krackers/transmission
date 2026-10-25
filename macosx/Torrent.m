@@ -540,9 +540,7 @@ static void statBatchDone(tr_stat * stats, int n, void * ctx) // invoked from li
 
 - (NSString *) magnetLink
 {
-    if (!fHandle)
-        return nil;
-    char *link = tr_torrentGetMagnetLink(fHandle);
+    char *link = tr_torrentInfoGetMagnetLink(&fInfo);
     NSString *result = link != NULL ? [NSString stringWithUTF8String: link] : nil;
     tr_free(link);
     return result;
