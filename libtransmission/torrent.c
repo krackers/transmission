@@ -2059,6 +2059,10 @@ static void verifyTorrent(void* vdata)
     if (setLocalErrorIfFilesDisappeared(tor))
     {
         tor->startAfterVerify = false;
+        if (data->callback_func != NULL) {
+            (*data->callback_func)(tor, true, data->callback_data);
+        }
+        tr_free(data);
     }
     else
     {
