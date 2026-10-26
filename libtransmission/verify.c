@@ -211,6 +211,19 @@ static void verifyPostResult(tr_torrent* tor, tr_piece_index_t piece, bool has)
     }
 }
 
+static void verifyAdviseWillNeed(tr_sys_file_t fd, uint64_t offset, uint64_t len)
+{
+    /* Linux clamps each WILLNEED to ~max(io_pages, ra_pages); issue in small steps. */
+    uint64_t const step = 128 * 1024;
+    while (len > 0)
+    {
+        uint64_t const n = MIN(len, step);
+        tr_sys_file_advise(fd, offset, n, TR_SYS_FILE_ADVICE_WILL_NEED, NULL);
+        offset += n;
+        len -= n;
+    }
+}
+
 /**
  * Keep at most `distance` bytes prefetched ahead of `from`. Prefetched offset is written into 
  * prefetchedTo and ensures monotonically increasing prefetch indices.
@@ -229,7 +242,7 @@ static void verifyPrefetch(tr_sys_file_t fd, uint64_t* prefetchedTo, uint64_t fr
     if (target > *prefetchedTo &&
         (target - *prefetchedTo >= (uint64_t)distance / 4 || target == fileLength))
     {
-        tr_sys_file_advise(fd, *prefetchedTo, target - *prefetchedTo, TR_SYS_FILE_ADVICE_WILL_NEED, NULL);
+        verifyAdviseWillNeed(fd, *prefetchedTo, target - *prefetchedTo);
         *prefetchedTo = target;
     }
 #else
