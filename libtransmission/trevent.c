@@ -157,6 +157,10 @@ typedef struct tr_event_handle
     tr_thread* thread;
     struct event_base* base;
     struct event* pipeEvent;
+
+    struct tr_run_node* head;
+    struct tr_run_node* tail;
+    bool wakePending;
 }
 tr_event_handle;
 
@@ -191,16 +195,22 @@ static void readFromPipe(evutil_socket_t fd, short eventType, void* veh)
     {
     case 'r': /* run in libevent thread */
         {
-            struct tr_run_data data;
-            size_t const nwant = sizeof(data);
-            ev_ssize_t const ngot = piperead(fd, &data, nwant);
+            tr_lockLock(eh->lock);
+            struct tr_run_node* n = eh->head;
+            eh->head = eh->tail = NULL;
+            eh->wakePending = false;
+            tr_lockUnlock(eh->lock);
 
-            if (!eh->die && ngot == (ev_ssize_t)nwant)
+            while (n != NULL)
             {
-                dbgmsg("invoking function in libevent thread");
-                (*data.func)(data.user_data);
+                struct tr_run_node* const next = n->next;
+                if (!eh->die) {
+                    dbgmsg("invoking function in libevent thread");
+                    (*n->func)(n->user_data);
+                }
+                tr_free(n);
+                n = next;
             }
-
             break;
         }
 
@@ -221,6 +231,55 @@ static void readFromPipe(evutil_socket_t fd, short eventType, void* veh)
     }
 }
 
+
+/**
+ * Queue of waiters
+ */
+struct tr_run_node {
+	void (*func)(void*);
+	void* user_data;
+	struct tr_run_node* next;
+};
+
+static void enqueue(tr_event_handle* e, void (*func)(void*), void* user_data)
+{
+    struct tr_run_node* n = tr_new(struct tr_run_node, 1);
+    n->func = func;
+    n->user_data = user_data;
+    n->next = NULL;
+
+    tr_lockLock(e->lock);
+    if (e->tail != NULL)
+        e->tail->next = n;
+    else
+        e->head = n;
+    e->tail = n;
+    bool const needWake = !e->wakePending;
+    e->wakePending = true;
+    tr_lockUnlock(e->lock);
+
+    /* At most one wake byte is ever in the pipe, so this write never blocks. */
+    if (needWake)
+    {
+        char const ch = 'r';
+        ev_ssize_t res;
+
+        do
+        {
+            res = pipewrite(e->fds[1], &ch, 1);
+        }
+        while (res == -1 && errno == EINTR);
+
+        if (res != 1)
+        {
+            tr_logAddError("Unable to wake libtransmission event thread: %s", tr_strerror(errno));
+            /* No byte reached the pipe: clear the flag so the next post retries the wake. */
+            tr_lockLock(e->lock);
+            e->wakePending = false;
+            tr_lockUnlock(e->lock);
+        }
+    }
+}
 static void logFunc(int severity, char const* message)
 {
     if (severity >= _EVENT_LOG_ERR)
@@ -264,6 +323,12 @@ static void libeventThreadFunc(void* veh)
     }
 
     /* shut down the thread */
+    for (struct tr_run_node* n = eh->head; n != NULL;)
+    {
+        struct tr_run_node* const next = n->next;
+        tr_free(n);
+        n = next;
+    }
     tr_lockFree(eh->lock);
     event_base_free(base);
     eh->session->events = NULL;
@@ -325,39 +390,23 @@ bool tr_amInEventThread(tr_session const* session)
 ***
 **/
 
-void tr_runInEventThread(tr_session* session, void (* func)(void*), void* user_data)
+
+void tr_runInEventThread(tr_session* session, void (*func)(void*), void* user_data)
 {
     TR_ASSERT(tr_isSession(session));
     TR_ASSERT(session->events != NULL);
-
     if (tr_amInThread(session->events->thread))
     {
         (*func)(user_data);
+        return;
     }
-    else
-    {
-        tr_pipe_end_t fd;
-        char ch;
-        ev_ssize_t res_1;
-        ev_ssize_t res_2;
-        tr_event_handle* e = session->events;
-        struct tr_run_data data;
+    enqueue(session->events, func, user_data);
+}
 
-        tr_lockLock(e->lock);
-
-        fd = e->fds[1];
-        ch = 'r';
-        res_1 = pipewrite(fd, &ch, 1);
-
-        data.func = func;
-        data.user_data = user_data;
-        res_2 = pipewrite(fd, &data, sizeof(data));
-
-        tr_lockUnlock(e->lock);
-
-        if (res_1 == -1 || res_2 == -1)
-        {
-            tr_logAddError("Unable to write to libtransmisison event queue: %s", tr_strerror(errno));
-        }
-    }
+/* Always deferred, even on the event thread. */
+void tr_runInEventThreadDeferred(tr_session* session, void (*func)(void*), void* user_data)
+{
+    TR_ASSERT(tr_isSession(session));
+    TR_ASSERT(session->events != NULL);
+    enqueue(session->events, func, user_data);
 }
