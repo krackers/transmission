@@ -84,6 +84,18 @@ struct verify_result
     bool has;
 };
 
+static tr_lock* getVerifyLock(void)
+{
+    static tr_lock* lock = NULL;
+
+    if (lock == NULL)
+    {
+        lock = tr_lockNew();
+    }
+
+    return lock;
+}
+
 /* Caller holds the session lock. Safe to call at any time; does nothing if nothing is pending. */
 void tr_verifyApplyPending(tr_torrent* tor)
 {
@@ -114,7 +126,9 @@ void tr_verifyApplyPending(tr_torrent* tor)
         {
             changed = true;
             ++tor->verifyChangedPieces;
-            tr_logAddTorInfo(tor, "Torrent piece #%" PRIu32 " changed after verification. Had %d, now %d", p, had, has);
+            if (had && !has) {
+                tr_logAddTorInfo(tor, "Torrent piece #%" PRIu32 " failed verification (was complete)", p);
+            }
         }
 
         /* Oldest hash time in the batch. Erring early only causes extra rechecks later. */
@@ -177,8 +191,8 @@ static void verifyPostResult(tr_torrent* tor, tr_piece_index_t piece, bool has)
     tor->verifyPending[tor->verifyPendingCount].has = has;
     tor->verifyPendingCount++;
 
-    /* At most one queued drain event, posted once the oldest pending result is 2 s old.
-     * Leftovers don't need an event: tr_verifyRemove and onVerifyDoneThreadFunc drain them. */
+    /* Normally at most one queued drain event. tr_verifyApplyPending() from another
+    * path can clear the flag while one is still queued, but extra event is harmless. */
     if (!tor->verifyDrainPosted && nowNs - tor->verifyPendingSinceNs >= VERIFY_DRAIN_INTERVAL_NS)
     {
         tor->verifyDrainPosted = true;
@@ -251,7 +265,8 @@ static tr_sys_file_t verifyOpenFile(tr_torrent* tor, tr_file_index_t fileIndex)
     return fd;
 }
 
-static void verifyTorrent(tr_torrent* tor, bool* stopFlag, int sleepMsec)
+/* Returns false if verify was interrupted */
+static bool verifyTorrent(tr_torrent* tor, _Atomic bool* stopFlag, int sleepMsec)
 {
     time_t end;
     tr_sha1_ctx_t sha;
@@ -292,9 +307,13 @@ static void verifyTorrent(tr_torrent* tor, bool* stopFlag, int sleepMsec)
      * after this by the verify lock taken in verifyPostResult(). */
     tr_logAddTorDbg(tor, "%s", "verifying torrent...");
     tr_torrentSetChecked(tor, 0);
-
-    while (!*stopFlag && pieceIndex < tor->info.pieceCount && fileIndex < tor->info.fileCount)
+    bool stopped = false;
+    while (pieceIndex < tor->info.pieceCount && fileIndex < tor->info.fileCount)
     {
+        if (*stopFlag) {
+            stopped = true;
+            break;
+        }
         uint64_t leftInFile;
         uint64_t chunkLen;
         uint64_t chunkPos;
@@ -473,7 +492,6 @@ static void verifyTorrent(tr_torrent* tor, bool* stopFlag, int sleepMsec)
     tr_sha1_final(sha, NULL);
     free(buffer);
 
-    const bool stopped = *stopFlag;
     // This state should usually never happen and indicates corrupted metadata.
     // They will still be re-checked since setChecked was cleared for all.
     if (!stopped && pieceIndex < tor->info.pieceCount)
@@ -496,6 +514,7 @@ static void verifyTorrent(tr_torrent* tor, bool* stopFlag, int sleepMsec)
         existingPiecesVerified);
     tr_logAddTorDbg(tor, "Read wait %" PRIu64 " ms, hash time %" PRIu64 " ms.", totalReadWaitNs / 1000000,
         totalHashNs / 1000000);
+    return !stopped;
 }
 
 /***
@@ -513,19 +532,7 @@ struct verify_node
 static struct verify_node currentNode;
 static tr_list* verifyList = NULL;
 static tr_thread* verifyThread = NULL;
-static bool stopCurrent = false;
-
-static tr_lock* getVerifyLock(void)
-{
-    static tr_lock* lock = NULL;
-
-    if (lock == NULL)
-    {
-        lock = tr_lockNew();
-    }
-
-    return lock;
-}
+static _Atomic bool stopCurrent = false;
 
 static void verifyThreadFunc(void* unused UNUSED)
 {
@@ -572,14 +579,13 @@ static void verifyThreadFunc(void* unused UNUSED)
         tr_logAddTorInfo(tor, "%s", _("Verifying torrent"));
         tr_torrentSetVerifyState(tor, TR_VERIFY_NOW);
         
-        verifyTorrent(tor, &stopCurrent, sleep_msec);
+        bool finished = verifyTorrent(tor, &stopCurrent, sleep_msec);
 
-        tr_torrentSetVerifyState(tor, TR_VERIFY_NONE);
         TR_ASSERT(tr_isTorrent(tor));
 
         if (currentNode.callback_func != NULL)
         {
-            (*currentNode.callback_func)(tor, stopCurrent, currentNode.callback_data);
+            (*currentNode.callback_func)(tor, /*aborted=*/ !finished, currentNode.callback_data);
         }
     }
 
@@ -647,6 +653,7 @@ static int compareVerifyByTorrent(void const* va, void const* vb)
     return a->torrent - b;
 }
 
+// Called under session lock
 bool tr_verifyRemove(tr_torrent* tor)
 {
     TR_ASSERT(tr_isTorrent(tor));
@@ -657,6 +664,11 @@ bool tr_verifyRemove(tr_torrent* tor)
     tr_lock* lock = getVerifyLock();
     tr_lockLock(lock);
 
+
+    tr_verify_done_func callback_func = NULL;
+    void* callback_data = NULL;
+
+    // Verification in progress. Verify thread responsible for triggering callback
     if (tor == currentNode.torrent)
     {
         stoppedRunning = true;
@@ -671,6 +683,7 @@ bool tr_verifyRemove(tr_torrent* tor)
     }
     else
     {
+        // Was still queued. We must trigger the callback ourselves.
         struct verify_node* node = tr_list_remove(&verifyList, tor, compareVerifyByTorrent);
 
         tr_torrentSetVerifyState(tor, TR_VERIFY_NONE);
@@ -680,7 +693,8 @@ bool tr_verifyRemove(tr_torrent* tor)
             removedQueued = true;
             if (node->callback_func != NULL)
             {
-                (*node->callback_func)(tor, true, node->callback_data);
+                callback_func = node->callback_func;
+                callback_data = node->callback_data;
             }
 
             tr_free(node);
@@ -688,11 +702,15 @@ bool tr_verifyRemove(tr_torrent* tor)
     }
 
     tr_lockUnlock(lock);
-    // Caller must hold session lock.
+    if (removedQueued && callback_func) {
+        (*callback_func)(tor, /*aborted=*/ true, callback_data);
+    }
+
     tr_verifyApplyPending(tor);
     /* Everything the interrupted verify produced has now been applied, so the count is final. */
     if (stoppedRunning)
     {
+        tr_torrentSetVerifyState(tor, TR_VERIFY_NONE);
         tr_logAddTorInfo(tor, "Verification interrupted. Status %d (%" PRIu32 " piece(s) changed so far).",
             tor->verifyChangedPieces != 0, tor->verifyChangedPieces);
     }

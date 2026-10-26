@@ -1977,6 +1977,7 @@ struct verify_data
     int torrentId;
     tr_verify_done_func callback_func;
     void* callback_data;
+    uint32_t generation;
 };
 
 static void onVerifyDoneThreadFunc(void* vdata)
@@ -1995,19 +1996,25 @@ static void onVerifyDoneThreadFunc(void* vdata)
     /* Apply leftovers, then recheck completeness in the same locked section,
      * so a stats snapshot never sees new pieces with the old completeness. */
     tr_verifyApplyPending(tor);
-    if (!data->aborted)
-    {
-        tr_logAddTorInfo(tor, "Verification finished. %" PRIu32 " piece(s) changed.", tor->verifyChangedPieces);
-        tr_torrentRecheckCompleteness(tor);
+    // If a newer verify has been queued then we should not touch state here
+    bool const isCurrent = data->generation == tor->verifyGeneration;
+    if (isCurrent) {
+        tr_torrentSetVerifyState(tor, TR_VERIFY_NONE);
+        if (!data->aborted)
+        {
+            tr_logAddTorInfo(tor, "Verification finished. %" PRIu32 " piece(s) changed.", tor->verifyChangedPieces);
+            tr_torrentRecheckCompleteness(tor);
+        }
     }
 
-    bool const startNow = !data->aborted && tor->startAfterVerify;
+
+    bool const startNow = isCurrent && !data->aborted && tor->startAfterVerify;
     if (startNow)
         tor->startAfterVerify = false;
 
     tr_sessionUnlock(data->session);
 
-    /* Outside the lock. tor stays valid: it can only be freed on this thread. */
+    /* tor stays valid: it can only be freed on this thread. */
     if (data->callback_func != NULL)
         (*data->callback_func)(tor, data->aborted, data->callback_data);
     if (startNow)
@@ -2066,6 +2073,7 @@ static void verifyTorrent(void* vdata)
     }
     else
     {
+        data->generation = ++tor->verifyGeneration;
         tr_verifyAdd(tor, onVerifyDone, data);
     }
 
@@ -2143,6 +2151,8 @@ void tr_torrentStop(tr_torrent* tor)
 
         tor->isRunning = false;
         tor->isStopping = false;
+        if (!tor->magnetVerify)
+            tor->startAfterVerify = false; // An explicit stop overrides auto-start
         tr_torrentSetDirty(tor);
         tr_runInEventThread(tor->session, stopTorrent, tor);
 
@@ -2211,6 +2221,7 @@ static void removeTorrent(void* vdata)
     tr_session *session = tor->session;
 
     tr_sessionLock(session);
+    tr_verifyRemove(tor);
 
     if (data->deleteFlag)
     {
