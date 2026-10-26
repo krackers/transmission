@@ -1182,6 +1182,7 @@ Anything that frees or replaces downloadDir, incompleteDir
 or info.files[].name must hold the session lock and
 call tr_verifyRemove(tor) first.
 The verify thread never takes the session lock.
+TODO: make this asynchronous like setLocation ?
 */
 void tr_torrentSetDownloadDir(tr_torrent* tor, char const* path)
 {
