@@ -257,8 +257,7 @@ struct tr_torrent
     struct verify_result* verifyPending;   /* results hashed but not yet applied */
     size_t verifyPendingCount;
     size_t verifyPendingAlloc;
-    time_t verifyPendingCheckedAt;         /* wall-clock time, compared against file mtime */
-    uint64_t verifyPendingSinceNs;         /* monotonic time of oldest pending result */
+    time_t verifyPendingCheckedAt;         /* wall-clock time of oldest pending verification piece */
     bool verifyDrainPosted;                /* a drain event is already queued */
 
     /* guarded by the session lock */

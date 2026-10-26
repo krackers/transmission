@@ -164,21 +164,20 @@ static void verifyDrainEvent(void* vdata)
 }
 
  /* hand results to the event thread every 2 s */
-#define VERIFY_DRAIN_INTERVAL_NS (2ULL * 1000 * 1000 * 1000)
+#define VERIFY_DRAIN_INTERVAL_SEC 2
 #define VERIFY_PENDING_INITIAL_ALLOC 1024
 
 static void verifyPostResult(tr_torrent* tor, tr_piece_index_t piece, bool has)
 {
     tr_lock* const lock = getVerifyLock();
-    uint64_t const nowNs = tr_raw_time_nsec();
+    time_t const now = tr_time();
     bool post = false;
 
     tr_lockLock(lock);
 
     if (tor->verifyPendingCount == 0)
     {
-        tor->verifyPendingCheckedAt = tr_time();
-        tor->verifyPendingSinceNs = nowNs;
+        tor->verifyPendingCheckedAt = now;
     }
 
     if (tor->verifyPendingCount == tor->verifyPendingAlloc)
@@ -190,10 +189,12 @@ static void verifyPostResult(tr_torrent* tor, tr_piece_index_t piece, bool has)
     tor->verifyPending[tor->verifyPendingCount].piece = piece;
     tor->verifyPending[tor->verifyPendingCount].has = has;
     tor->verifyPendingCount++;
+    time_t const ageSec = now - tor->verifyPendingCheckedAt;
 
     /* Normally at most one queued drain event. tr_verifyApplyPending() from another
-    * path can clear the flag while one is still queued, but extra event is harmless. */
-    if (!tor->verifyDrainPosted && nowNs - tor->verifyPendingSinceNs >= VERIFY_DRAIN_INTERVAL_NS)
+    * path can clear the flag while one is still queued, but extra event is harmless. 
+    * Must compare with ageSec < 0 since this is wall clock time which can go backwards */
+    if (!tor->verifyDrainPosted && (ageSec >= VERIFY_DRAIN_INTERVAL_SEC || ageSec < 0))
     {
         tor->verifyDrainPosted = true;
         post = true;
