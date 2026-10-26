@@ -2042,14 +2042,17 @@ static void verifyTorrent(void* vdata)
 {
     bool startAfter;
     struct verify_data* data = vdata;
-    tr_torrent* tor = data->tor;
-    tr_torrentLock(tor);
+    tr_session* const session = data->session;
 
-    if (tor->isDeleting)
+    tr_sessionLock(session);
+    tr_torrent* const tor = tr_torrentFindFromId(session, data->torrentId);
+
+    if (tor == NULL || tor->isDeleting)
     {
         tr_free(data);
         goto unlock;
     }
+    data->tor = tor;
 
     /* if the torrent's already being verified, stop it */
     tr_verifyRemove(tor);
@@ -2078,20 +2081,20 @@ static void verifyTorrent(void* vdata)
     }
 
 unlock:
-    tr_torrentUnlock(tor);
+    tr_sessionUnlock(session);
 }
 
 void tr_torrentVerify(tr_torrent* tor, tr_verify_done_func callback_func, void* callback_data)
 {
     struct verify_data* data;
 
-    data = tr_new(struct verify_data, 1);
-    data->tor = tor;
+    data = tr_new0(struct verify_data, 1);
     data->aborted = false;
     data->callback_func = callback_func;
     data->callback_data = callback_data;
     data->session = tor->session;
     data->torrentId = tor->uniqueId;
+    // data->tor set in verifyTorrent
     tr_runInEventThread(tor->session, verifyTorrent, data);
 }
 
