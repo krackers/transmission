@@ -405,8 +405,9 @@ static ReadState readYb(tr_handshake* handshake, struct evbuffer* inbuf)
     tr_peerIoSetEncryption(handshake->io, PEER_ENCRYPTION_RC4);
 
     // Precompute ENCRYPT(VC) so readVC can find it with a plain byte search.
-    // VC is all zeroes, so its ciphertext is just the first VC_LENGTH bytes
-    // of the peer's keystream.
+    // VC is known to be all zeroes, and since RC4 is symmetrical (xor based)
+    // we compute the ciphertext by _decrypting_ zeroes with the peer's key
+    // ENCRYPT_B(VC) = 0x0000.. XOR keystreamB[0..7] = keystreamB[0..7]
     tr_cryptoDecryptInit(handshake->crypto);
     memset(handshake->encrypted_vc, 0, VC_LENGTH);
     // The decrypt state ends up positioned right after VC, where readCryptoSelect
