@@ -1838,12 +1838,23 @@ static void torrentStartImpl(void* vtor)
 
     tr_torrentLock(tor);
 
+    // isRunning is set by torrentStart before impl is queued
+    // A stop could have been processed before this impl runs
+    // (And a verify always stops a torrent before it runs)
+    if (!tor->isRunning) {
+        goto done;
+    }
+
     tr_torrentRecheckCompleteness(tor);
     torrentSetQueued(tor, false);
 
+    // Completeness callback may have stopped the torrent
+    if (!tor->isRunning) {
+        goto done;
+    }
+
     time_t const now = tr_time();
 
-    tor->isRunning = true;
     tor->completeness = tr_cpGetStatus(&tor->completion);
     tor->startDate = now;
     tor->anyDate = now;
@@ -1857,6 +1868,7 @@ static void torrentStartImpl(void* vtor)
     tor->lpdAnnounceAt = now;
     tr_peerMgrStartTorrent(tor);
 
+done:
     tr_torrentUnlock(tor);
 }
 
