@@ -2014,6 +2014,7 @@ static void onVerifyDoneThreadFunc(void* vdata)
         tr_torrentSetVerifyState(tor, TR_VERIFY_NONE);
         if (!data->aborted)
         {
+            tr_torrentSetDirty(tor); /* persist the new timeChecked values */
             tr_logAddTorInfo(tor, "Verification finished. %" PRIu32 " piece(s) changed.", tor->verifyChangedPieces);
             tr_torrentRecheckCompleteness(tor);
         }
