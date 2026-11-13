@@ -2042,20 +2042,16 @@ static void onVerifyDoneThreadFunc(void* vdata)
     tr_free(data);
 }
 
-static void onVerifyDone(tr_torrent* tor, bool aborted, void* vdata)
+/* Must not read torrent state. Delegates to onVerifyDoneThreadFunc()
+   which reads under the session lock */
+static void onVerifyDone(tr_torrent* tor UNUSED, bool aborted, void* vdata)
 {
     struct verify_data* data = vdata;
 
     TR_ASSERT(data->tor == tor);
 
-    if (tor->isDeleting)
-    {
-        tr_free(data);
-        return;
-    }
-
     data->aborted = aborted;
-    tr_runInEventThread(tor->session, onVerifyDoneThreadFunc, data);
+    tr_runInEventThread(data->session, onVerifyDoneThreadFunc, data);
 }
 
 static void verifyTorrent(void* vdata)
@@ -2262,13 +2258,16 @@ void tr_torrentRemove(tr_torrent* tor, bool deleteFlag, tr_fileFunc deleteFunc)
 {
     TR_ASSERT(tr_isTorrent(tor));
 
+    tr_session *session = tor->session;
+    tr_sessionLock(session);
     tor->isDeleting = true;
+    tr_sessionUnlock(session);
 
     struct remove_data* data = tr_new0(struct remove_data, 1);
     data->tor = tor;
     data->deleteFlag = deleteFlag;
     data->deleteFunc = deleteFunc;
-    tr_runInEventThread(tor->session, removeTorrent, data);
+    tr_runInEventThread(session, removeTorrent, data);
 }
 
 /**
