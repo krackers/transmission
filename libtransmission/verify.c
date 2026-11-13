@@ -660,11 +660,16 @@ void tr_verifyAdd(tr_torrent* tor, tr_verify_done_func callback_func, void* call
     tr_lockUnlock(getVerifyLock());
 }
 
+/**
+ * Compare va (verify_node list emlement) against vb (tr_torrent) search key
+ * 0 if match, -1 if element is at lower address than key, 1 if element at higher address
+ */
 static int compareVerifyByTorrent(void const* va, void const* vb)
 {
     struct verify_node const* a = va;
-    tr_torrent const* b = vb;
-    return a->torrent - b;
+    uintptr_t const pa = (uintptr_t)a->torrent;
+    uintptr_t const pb = (uintptr_t)vb;
+    return (pa > pb) - (pa < pb);
 }
 
 // Called under session lock
