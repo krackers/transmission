@@ -315,12 +315,8 @@ static bool verifyTorrent(tr_torrent* tor, _Atomic bool* stopFlag, int sleepMsec
 
     sha = tr_sha1_init();
 
-    /* The only torrent state this thread writes directly. timeChecked is a plain
-     * time_t in a fixed array (no allocation), and zeroing only makes pieces
-     * "need check". The event thread's later writes for this verify are ordered
-     * after this by the verify lock taken in verifyPostResult(). */
+    /* timeChecked already zeroed out in tr_verifyAdd() */
     tr_logAddTorDbg(tor, "%s", "verifying torrent...");
-    tr_torrentSetChecked(tor, 0);
     bool stopped = false;
     while (pieceIndex < tor->info.pieceCount && fileIndex < tor->info.fileCount)
     {
@@ -640,6 +636,11 @@ void tr_verifyAdd(tr_torrent* tor, tr_verify_done_func callback_func, void* call
     TR_ASSERT(tr_isTorrent(tor));
     TR_ASSERT(tr_sessionIsLocked(tor->session));
     tor->verifyChangedPieces = 0;
+
+    /* Mark every piece as "needs check" before the verify thread sees this torrent.
+     * Caller must have called tr_verifyRemove() first, so no results from an
+     * earlier verify are still pending and none overwrite this. */
+    tr_torrentSetChecked(tor, 0);
     tr_logAddTorInfo(tor, "%s", _("Queued for verification"));
 
     struct verify_node* node = tr_new(struct verify_node, 1);
