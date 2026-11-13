@@ -2020,17 +2020,24 @@ static void onVerifyDoneThreadFunc(void* vdata)
     }
 
 
-    bool const startNow = isCurrent && !data->aborted && tor->startAfterVerify;
-    if (startNow)
-        tor->startAfterVerify = false;
-
+    bool const mayStart = isCurrent && !data->aborted;
     tr_sessionUnlock(data->session);
 
-    /* tor stays valid: it can only be freed on this thread. */
     if (data->callback_func != NULL)
         (*data->callback_func)(tor, data->aborted, data->callback_data);
-    if (startNow)
-        torrentStart(tor, false);
+
+    if (mayStart)
+    {
+        /* Callback or another thread may have stopped/removed the torrent. */
+        tr_sessionLock(data->session);
+        tr_torrent* const t = tr_torrentFindFromId(data->session, data->torrentId);
+        if (t != NULL && !t->isDeleting && t->startAfterVerify)
+        {
+            t->startAfterVerify = false;
+            torrentStart(t, false);
+        }
+        tr_sessionUnlock(data->session);
+    }
     tr_free(data);
 }
 
