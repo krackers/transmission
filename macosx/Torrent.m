@@ -317,8 +317,11 @@ bool trashDataFile(const char * filename, tr_error ** error)
 
 - (void) getAvailability: (int8_t *) tab size: (NSInteger) size
 {
-    if (!handle) {
-        *tab = 0;
+    if (size <= 0)
+        return;
+    if (!fHandle)
+    {
+        memset(tab, 0, size * sizeof(int8_t));
         return;
     }
     tr_torrentAvailability(fHandle, tab, size);
@@ -326,8 +329,12 @@ bool trashDataFile(const char * filename, tr_error ** error)
 
 - (void) getAmountFinished: (float *) tab size: (NSInteger) size
 {
-    if (!fHandle) {
-        *tab = 0;
+    if (size <= 0)
+        return;
+    if (!fHandle)
+    {
+        memset(tab, 0, size * sizeof(float));
+        return;
     }
     tr_torrentAmountFinished(fHandle, tab, size);
 }
@@ -559,6 +566,7 @@ static void statBatchDone(tr_stat * stats, int n, void * ctx) // invoked from li
 - (void) setRatioSetting: (tr_ratiolimit) setting
 {
     tr_torrentSetRatioMode(fHandle, setting);
+    [self update];
 }
 
 - (CGFloat) ratioLimit
@@ -571,6 +579,7 @@ static void statBatchDone(tr_stat * stats, int n, void * ctx) // invoked from li
     NSParameterAssert(limit >= 0);
 
     tr_torrentSetRatioLimit(fHandle, limit);
+    [self update];
 }
 
 - (CGFloat) progressStopRatio
@@ -821,6 +830,9 @@ static void statBatchDone(tr_stat * stats, int n, void * ctx) // invoked from li
 
 - (NSMutableArray *) allTrackerStats
 {
+    if (!fHandle)
+        return [NSMutableArray array];
+
     int count;
     tr_tracker_stat * stats = tr_torrentTrackers(fHandle, &count);
 
@@ -2135,8 +2147,9 @@ static void statBatchDone(tr_stat * stats, int n, void * ctx) // invoked from li
         return YES;
     else if ([self isSeeding])
     {
-        //ratio: show if it's set at all
-        if (tr_torrentGetSeedRatio(fHandle, NULL))
+        // tr_torrentStatUnlocked sets eta to TR_ETA_NOT_AVAIL when no seed ratio applies,
+        // so we can infer tr_torrentGetSeedRatio() without acquiring lock
+        if (fStat.eta != TR_ETA_NOT_AVAIL)
             return YES;
 
         //idle: show only if remaining time is less than cap
