@@ -202,6 +202,9 @@ typedef enum {
 - (NSUInteger) webSeedCount;
 - (NSArray *) webSeeds;
 
++ (void) fetchPeersForTorrents: (NSArray *) torrents
+                    completion: (void (^)(NSArray * peers, NSArray * webSeeds)) completion;
+
 - (NSString *) progressString;
 - (NSString *) statusString;
 - (NSString *) shortStatusString;

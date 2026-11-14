@@ -1117,19 +1117,12 @@ static void statBatchDone(tr_stat * stats, int n, void * ctx) // invoked from li
     return error;
 }
 
-- (NSArray *) peers
+- (NSArray *) peerDictsFromStats: (const tr_peer_stat *) peers count: (int) totalPeers
 {
-    if (!fHandle) {
-        return @[];
-    }
-    int totalPeers;
-    tr_peer_stat * peers = tr_torrentPeers(fHandle, &totalPeers);
-
     NSMutableArray * peerDicts = [NSMutableArray arrayWithCapacity: totalPeers];
-
     for (int i = 0; i < totalPeers; i++)
     {
-        tr_peer_stat * peer = &peers[i];
+        const tr_peer_stat * peer = &peers[i];
         NSMutableDictionary * dict = [NSMutableDictionary dictionaryWithCapacity: 12];
 
         dict[@"Name"] = [self name];
@@ -1150,10 +1143,18 @@ static void statBatchDone(tr_stat * stats, int n, void * ctx) // invoked from li
 
         [peerDicts addObject: dict];
     }
-
-    tr_torrentPeersFree(peers, totalPeers);
-
     return peerDicts;
+}
+
+- (NSArray *) peers
+{
+    if (!fHandle)
+        return @[];
+    int n;
+    tr_peer_stat * p = tr_torrentPeers(fHandle, &n);
+    NSArray * result = [self peerDictsFromStats: p count: n];
+    tr_torrentPeersFree(p, n);
+    return result;
 }
 
 - (NSUInteger) webSeedCount
@@ -1161,17 +1162,13 @@ static void statBatchDone(tr_stat * stats, int n, void * ctx) // invoked from li
     return fInfo.webseedCount;
 }
 
-- (NSArray *) webSeeds
+- (NSArray *) webSeedDictsFromSpeeds: (const double *) dlSpeeds count: (int) size
 {
-    if (!fHandle) {
+    if (dlSpeeds == NULL)
         return @[];
-    }
-    NSMutableArray * webSeeds = [NSMutableArray arrayWithCapacity: fInfo.webseedCount];
-
     // fInfo might be stale metadata, so always compare to min.
-    int size;
-    double * dlSpeeds = tr_torrentWebSpeeds_KBps(fHandle, &size);
-    size = MIN(fInfo.webseedCount, size);
+    size = MIN((int)fInfo.webseedCount, size);
+    NSMutableArray * webSeeds = [NSMutableArray arrayWithCapacity: size];
     for (NSInteger i = 0; i < size; i++)
     {
         NSMutableDictionary * dict = [NSMutableDictionary dictionaryWithCapacity: 3];
@@ -1184,11 +1181,65 @@ static void statBatchDone(tr_stat * stats, int n, void * ctx) // invoked from li
 
         [webSeeds addObject: dict];
     }
-
-    tr_free(dlSpeeds);
-
     return webSeeds;
 }
+
+- (NSArray *) webSeeds
+{
+    if (!fHandle)
+        return @[];
+    int n;
+    double * s = tr_torrentWebSpeeds_KBps(fHandle, &n);
+    NSArray * result = [self webSeedDictsFromSpeeds: s count: n];
+    tr_free(s);
+    return result;
+}
+
+static void peersBatchDone(tr_torrent_peers * results, int n, void * ctx) // libtransmission thread
+{
+    void (^apply)(tr_torrent_peers *, int) = (__bridge_transfer void (^)(tr_torrent_peers *, int))ctx;
+    dispatch_async(dispatch_get_main_queue(), ^{
+        apply(results, n);
+        tr_torrentPeersBatchFree(results, n);
+    });
+}
+
++ (void) fetchPeersForTorrents: (NSArray *) torrents
+                    completion: (void (^)(NSArray * peers, NSArray * webSeeds)) completion
+{
+    const NSUInteger n = [torrents count];
+    if (n == 0)
+    {
+        completion(@[], @[]);
+        return;
+    }
+
+    int * ids = malloc(n * sizeof(int));
+    for (NSUInteger i = 0; i < n; i++)
+        ids[i] = [(Torrent *)torrents[i] torrentId];
+
+    void (^apply)(tr_torrent_peers *, int) = ^(tr_torrent_peers * results, int count) {
+        NSMutableArray * peers = [NSMutableArray array];
+        NSMutableArray * webSeeds = [NSMutableArray array];
+        for (int i = 0; i < count; i++)
+        {
+            if (results[i].id == -1)
+                continue;
+            Torrent * torrent = [Torrent torrentForId: results[i].id]; // nil if closeRemoveTorrent ran meanwhile
+            if (!torrent)
+                continue;
+            [peers addObjectsFromArray: [torrent peerDictsFromStats: results[i].peers count: results[i].peerCount]];
+            [webSeeds addObjectsFromArray: [torrent webSeedDictsFromSpeeds: results[i].webSpeeds_KBps
+                                                                     count: results[i].webseedCount]];
+        }
+        completion(peers, webSeeds);
+    };
+
+    tr_torrentPeersBatchByIdAsync(((Torrent *)torrents[0])->fSession, ids, (int)n, peersBatchDone,
+                                  (__bridge_retained void *)[apply copy]);
+    free(ids);
+}
+
 
 - (NSString *) progressString
 {
