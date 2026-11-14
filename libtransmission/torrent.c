@@ -1711,7 +1711,10 @@ tr_tracker_stat* tr_torrentTrackers(tr_torrent const* tor, int* setmeTrackerCoun
 {
     TR_ASSERT(tr_isTorrent(tor));
 
-    return tr_announcerStats(tor, setmeTrackerCount);
+    tr_torrentLock(tor);
+    tr_tracker_stat* ret = tr_announcerStats(tor, setmeTrackerCount);
+    tr_torrentUnlock(tor);
+    return ret;
 }
 
 void tr_torrentTrackersFree(tr_tracker_stat* trackers, int trackerCount)
