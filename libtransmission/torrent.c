@@ -1707,6 +1707,76 @@ void tr_torrentPeersFree(tr_peer_stat* peers, int peerCount UNUSED)
     tr_free(peers);
 }
 
+
+tr_torrent_peers* tr_torrentPeersBatchById(tr_session* session, int const* ids, int n)
+{
+    TR_ASSERT(tr_isSession(session));
+    if (n <= 0 || ids == NULL)
+        return NULL;
+
+    tr_torrent_peers* ret = tr_new0(tr_torrent_peers, n);
+    tr_sessionLock(session);
+
+    for (int i = 0; i < n; ++i)
+    {
+        tr_torrent* tor = tr_torrentFindFromId(session, ids[i]);
+        if (tor == NULL || tor->isDeleting)
+        {
+            ret[i].id = -1;
+            continue;
+        }
+
+        ret[i].id = ids[i];
+        ret[i].peers = tr_peerMgrPeerStats(tor, &ret[i].peerCount);
+        ret[i].webSpeeds_KBps = tr_peerMgrWebSpeeds_KBps(tor, &ret[i].webseedCount);
+    }
+
+    tr_sessionUnlock(session);
+    return ret;
+}
+
+void tr_torrentPeersBatchFree(tr_torrent_peers* results, int n)
+{
+    if (results == NULL)
+        return;
+
+    for (int i = 0; i < n; ++i)
+    {
+        tr_torrentPeersFree(results[i].peers, results[i].peerCount);
+        tr_free(results[i].webSpeeds_KBps);
+    }
+    tr_free(results);
+}
+
+struct peers_batch_data
+{
+    tr_session* session;
+    int* ids;
+    int n;
+    tr_peers_batch_func func;
+    void* user_data;
+};
+
+static void peersBatchByIdImpl(void* vdata)
+{
+    struct peers_batch_data* d = vdata;
+    tr_torrent_peers* results = tr_torrentPeersBatchById(d->session, d->ids, d->n);
+    d->func(results, d->n, d->user_data); /* callee owns results */
+    tr_free(d->ids);
+    tr_free(d);
+}
+
+void tr_torrentPeersBatchByIdAsync(tr_session* session, int const* ids, int n, tr_peers_batch_func func, void* user_data)
+{
+    struct peers_batch_data* d = tr_new0(struct peers_batch_data, 1);
+    d->session = session;
+    d->ids = tr_memdup(ids, sizeof(int) * n);
+    d->n = n;
+    d->func = func;
+    d->user_data = user_data;
+    tr_runInEventThread(session, peersBatchByIdImpl, d);
+}
+
 tr_tracker_stat* tr_torrentTrackers(tr_torrent const* tor, int* setmeTrackerCount)
 {
     TR_ASSERT(tr_isTorrent(tor));

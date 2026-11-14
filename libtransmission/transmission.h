@@ -1439,6 +1439,21 @@ tr_peer_stat* tr_torrentPeers(tr_torrent const* torrent, int* peerCount);
 
 void tr_torrentPeersFree(tr_peer_stat* peerStats, int peerCount);
 
+typedef struct tr_torrent_peers
+{
+    int id;                  /* -1 if the torrent was removed */
+    tr_peer_stat* peers;
+    int peerCount;
+    double* webSpeeds_KBps;
+    int webseedCount;
+} tr_torrent_peers;
+
+typedef void (*tr_peers_batch_func)(tr_torrent_peers* results, int n, void* user_data);
+
+tr_torrent_peers* tr_torrentPeersBatchById(tr_session* session, int const* ids, int n);
+void tr_torrentPeersBatchByIdAsync(tr_session* session, int const* ids, int n, tr_peers_batch_func func, void* user_data);
+void tr_torrentPeersBatchFree(tr_torrent_peers* results, int n);
+
 /***
 ****  tr_tracker_stat
 ***/
