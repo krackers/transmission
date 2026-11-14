@@ -104,6 +104,7 @@
 #warning subclass?
 - (void) setInfoForTorrents: (NSArray *) torrents
 {
+    const BOOL selectionChanged = ![fTorrents isEqualToArray: torrents];
     //don't check if it's the same in case the metadata changed
     fTorrents = torrents;
 
@@ -111,11 +112,14 @@
     fPeersRequestSeq += 1;
     fPeersRequestInFlight = NO; // old request will be discarded by seq; allow a new one immediately
 
-    [fPeers removeAllObjects];
-    [fPeerTable reloadData];
-    [fWebSeeds removeAllObjects];
-    [fWebSeedTable reloadData];
-    [fWebSeedTable setWebSeeds: fWebSeeds];
+    // Avoid flicker when metadata arrives
+    if (selectionChanged) {
+        [fPeers removeAllObjects];
+        [fPeerTable reloadData];
+        [fWebSeeds removeAllObjects];
+        [fWebSeedTable reloadData];
+        [fWebSeedTable setWebSeeds: fWebSeeds];
+    }
 }
 
 - (void) updateInfo
@@ -488,7 +492,7 @@
 
 - (void) setupInfo
 {
-    __block BOOL hasWebSeeds = NO;
+    BOOL hasWebSeeds = NO;
 
     if ([fTorrents count] == 0)
     {
@@ -499,13 +503,14 @@
     }
     else
     {
-        [fTorrents enumerateObjectsWithOptions: NSEnumerationConcurrent usingBlock: ^(Torrent * torrent, NSUInteger idx, BOOL *stop) {
+        for (Torrent * torrent in fTorrents)
+        {
             if ([torrent webSeedCount] > 0)
             {
                 hasWebSeeds = YES;
-                *stop = YES;
+                break;
             }
-        }];
+        }
     }
 
     if (!hasWebSeeds)
