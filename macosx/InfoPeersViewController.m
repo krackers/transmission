@@ -108,6 +108,14 @@
     fTorrents = torrents;
 
     fSet = NO;
+    fPeersRequestSeq += 1;
+    fPeersRequestInFlight = NO; // old request will be discarded by seq; allow a new one immediately
+
+    [fPeers removeAllObjects];
+    [fPeerTable reloadData];
+    [fWebSeeds removeAllObjects];
+    [fWebSeedTable reloadData];
+    [fWebSeedTable setWebSeeds: fWebSeeds];
 }
 
 - (void) updateInfo
@@ -118,28 +126,16 @@
     if ([fTorrents count] == 0)
         return;
 
-    if (!fPeers)
-        fPeers = [[NSMutableArray alloc] init];
-    else
-        [fPeers removeAllObjects];
-
-    if (!fWebSeeds)
-        fWebSeeds = [[NSMutableArray alloc] init];
-    else
-        [fWebSeeds removeAllObjects];
+    [self requestPeerTablesUpdate];
 
     NSUInteger connected = 0, tracker = 0, incoming = 0, cache = 0, lpd = 0, pex = 0, dht = 0, ltep = 0,
                 toUs = 0, fromUs = 0;
     BOOL anyActive = false;
     for (Torrent * torrent in fTorrents)
     {
-        if ([torrent webSeedCount] > 0)
-            [fWebSeeds addObjectsFromArray: [torrent webSeeds]];
-
         if ([torrent isActive])
         {
             anyActive = YES;
-            [fPeers addObjectsFromArray: [torrent peers]];
 
             const NSUInteger connectedThis = [torrent totalPeersConnected];
             if (connectedThis > 0)
@@ -158,13 +154,6 @@
             }
         }
     }
-
-    [fPeers sortUsingDescriptors: [self peerSortDescriptors]];
-    [fPeerTable reloadData];
-
-    [fWebSeeds sortUsingDescriptors: [fWebSeedTable sortDescriptors]];
-    [fWebSeedTable reloadData];
-    [fWebSeedTable setWebSeeds: fWebSeeds];
 
     if (anyActive)
     {
@@ -223,6 +212,54 @@
     }
 }
 
+- (void) requestPeerTablesUpdate
+{
+    if (fPeersRequestInFlight)
+        return;
+
+    NSMutableArray * toFetch = [NSMutableArray arrayWithCapacity: [fTorrents count]];
+    for (Torrent * torrent in fTorrents)
+        if ([torrent isActive] || [torrent webSeedCount] > 0)
+            [toFetch addObject: torrent];
+
+    if ([toFetch count] == 0)
+    {
+        [self applyPeers: @[] webSeeds: @[]];
+        return;
+    }
+
+    fPeersRequestInFlight = YES;
+    const NSUInteger seq = fPeersRequestSeq;
+
+    __weak InfoPeersViewController * weakSelf = self;
+    [Torrent fetchPeersForTorrents: toFetch completion: ^(NSArray * peers, NSArray * webSeeds) {
+        InfoPeersViewController * strongSelf = weakSelf;
+        if (!strongSelf)
+            return;
+        if (seq != strongSelf->fPeersRequestSeq)
+            return; // selection changed or view cleared
+
+        strongSelf->fPeersRequestInFlight = NO;
+        [strongSelf applyPeers: peers webSeeds: webSeeds];
+    }];
+}
+
+- (void) applyPeers: (NSArray *) peers webSeeds: (NSArray *) webSeeds
+{
+    if (!fPeers)
+        fPeers = [[NSMutableArray alloc] init];
+    [fPeers setArray: peers];
+    [fPeers sortUsingDescriptors: [self peerSortDescriptors]];
+    [fPeerTable reloadData];
+
+    if (!fWebSeeds)
+        fWebSeeds = [[NSMutableArray alloc] init];
+    [fWebSeeds setArray: webSeeds];
+    [fWebSeeds sortUsingDescriptors: [fWebSeedTable sortDescriptors]];
+    [fWebSeedTable reloadData];
+    [fWebSeedTable setWebSeeds: fWebSeeds];
+}
+
 - (void) saveViewSize
 {
     [[NSUserDefaults standardUserDefaults] setFloat: NSHeight([[self view] frame]) forKey: @"InspectorContentHeightPeers"];
@@ -232,6 +269,8 @@
 {
     fPeers = nil;
     fWebSeeds = nil;
+    fPeersRequestSeq += 1;
+    fPeersRequestInFlight = NO;
 }
 
 - (NSInteger) numberOfRowsInTableView: (NSTableView *) tableView

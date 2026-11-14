@@ -41,6 +41,10 @@
 
     CGFloat fViewTopMargin;
     IBOutlet NSLayoutConstraint * fWebSeedTableTopConstraint;
+    BOOL fPeersRequestInFlight;
+    // Sequence number to discard old results on async completion
+    NSUInteger fPeersRequestSeq;
+
 }
 
 - (void) setInfoForTorrents: (NSArray *) torrents;

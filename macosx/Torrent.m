@@ -1146,17 +1146,6 @@ static void statBatchDone(tr_stat * stats, int n, void * ctx) // invoked from li
     return peerDicts;
 }
 
-- (NSArray *) peers
-{
-    if (!fHandle)
-        return @[];
-    int n;
-    tr_peer_stat * p = tr_torrentPeers(fHandle, &n);
-    NSArray * result = [self peerDictsFromStats: p count: n];
-    tr_torrentPeersFree(p, n);
-    return result;
-}
-
 - (NSUInteger) webSeedCount
 {
     return fInfo.webseedCount;
@@ -1182,17 +1171,6 @@ static void statBatchDone(tr_stat * stats, int n, void * ctx) // invoked from li
         [webSeeds addObject: dict];
     }
     return webSeeds;
-}
-
-- (NSArray *) webSeeds
-{
-    if (!fHandle)
-        return @[];
-    int n;
-    double * s = tr_torrentWebSpeeds_KBps(fHandle, &n);
-    NSArray * result = [self webSeedDictsFromSpeeds: s count: n];
-    tr_free(s);
-    return result;
 }
 
 static void peersBatchDone(tr_torrent_peers * results, int n, void * ctx) // libtransmission thread
