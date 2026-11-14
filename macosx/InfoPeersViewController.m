@@ -271,6 +271,12 @@
     fWebSeeds = nil;
     fPeersRequestSeq += 1;
     fPeersRequestInFlight = NO;
+
+    // keep tables' row counts in sync with the (now empty) data,
+    // since the next fetch completes asynchronously
+    [fPeerTable reloadData];
+    [fWebSeedTable reloadData];
+    [fWebSeedTable setWebSeeds: nil];
 }
 
 - (NSInteger) numberOfRowsInTableView: (NSTableView *) tableView
@@ -285,6 +291,8 @@
 {
     if (tableView == fWebSeedTable)
     {
+        if (row < 0 || (NSUInteger)row >= [fWebSeeds count])
+            return nil;
         NSString * ident = [column identifier];
         NSDictionary * webSeed = fWebSeeds[row];
 
@@ -298,6 +306,8 @@
     }
     else
     {
+        if (row < 0 || (NSUInteger)row >= [fPeers count])
+            return nil;
         NSString * ident = [column identifier];
         NSDictionary * peer = fPeers[row];
 
@@ -367,6 +377,8 @@
 {
     if (tableView == fPeerTable)
     {
+        if (row < 0 || (NSUInteger)row >= [fPeers count])
+            return nil;
         const BOOL multiple = [fTorrents count] > 1;
 
         NSDictionary * peer = fPeers[row];
@@ -463,7 +475,7 @@
     }
     else
     {
-        if ([fTorrents count] > 1)
+        if ([fTorrents count] > 1 && row >= 0 && (NSUInteger)row < [fWebSeeds count])
             return fWebSeeds[row][@"Name"];
     }
 
