@@ -1947,24 +1947,25 @@ done:
 
 uint64_t tr_torrentGetCurrentSizeOnDisk(tr_torrent const* tor)
 {
-    uint64_t byte_count = 0;
-    tr_file_index_t const n = tor->info.fileCount;
+    TR_ASSERT(tr_isTorrent(tor));
+    struct files_snapshot s;
+    snapshot_files(tor, 0, ~(tr_file_index_t)0, &s);
 
-    for (tr_file_index_t i = 0; i < n; ++i)
+    uint64_t byte_count = 0;
+
+    for (tr_file_index_t i = 0; i < s.n; ++i)
     {
         tr_sys_path_info info;
-        tr_torrentLock(tor);
-        char* filename = tr_torrentFindFileUnlocked(tor, i);
-        tr_torrentUnlock(tor);
+        char* const filename = find_snapshot_file(&s, i, &info);
 
-        if (filename != NULL && tr_sys_path_get_info(filename, 0, &info, NULL))
+        if (filename != NULL)
         {
             byte_count += info.size;
         }
 
         tr_free(filename);
     }
-
+    free_files_snapshot(&s);
     return byte_count;
 }
 
@@ -3148,22 +3149,20 @@ uint64_t tr_torrentGetBytesLeftToAllocate(tr_torrent const* tor)
 {
     TR_ASSERT(tr_isTorrent(tor));
     
-    uint64_t bytesLeft = 0;
+    struct files_snapshot s;
+    snapshot_files(tor, 0, ~(tr_file_index_t)0, &s);
 
-    for (tr_file_index_t i = 0; i < tor->info.fileCount; ++i)
+    for (tr_file_index_t i = 0; i < s.n; ++i)
     {
-        if (!tor->info.files[i].dnd)
+        if (!s.dnd[i])
         {
             tr_sys_path_info info;
-            uint64_t const length = tor->info.files[i].length;
-            tr_torrentLock(tor);
-            char* path = tr_torrentFindFileUnlocked(tor, i);
-            tr_torrentUnlock(tor);
+            uint64_t const length = s.lengths[i];
+            char* const path = find_snapshot_file(&s, i, &info);
 
             bytesLeft += length;
 
-            if (path != NULL && tr_sys_path_get_info(path, 0, &info, NULL) && info.type == TR_SYS_PATH_IS_FILE &&
-                info.size <= length)
+            if (path != NULL && info.type == TR_SYS_PATH_IS_FILE && info.size <= length)
             {
                 bytesLeft -= info.size;
             }
@@ -3172,7 +3171,7 @@ uint64_t tr_torrentGetBytesLeftToAllocate(tr_torrent const* tor)
         }
     }
     
-
+    free_files_snapshot(&s);
     return bytesLeft;
 }
 
@@ -3730,7 +3729,9 @@ static bool find_file(char const* name, char const* part,
     return *base != NULL;
 }
 
-
+/*
+ Caller must either hold session lock or be the verify thread.
+*/
 bool tr_torrentFindFileUnlocked2(tr_torrent const* tor, tr_file_index_t fileNum, char const** base, char** subpath, time_t* mtime)
 {
     TR_ASSERT(tr_isTorrent(tor));
@@ -3778,18 +3779,92 @@ char* tr_torrentFindFileUnlocked(tr_torrent const* tor, tr_file_index_t fileNum)
     return ret;
 }
 
+/**
+*  Lock-free file lookups for client code.
+*  Results may be stale if a move/rename happens at the same time.
+**/
+
+struct files_snapshot
+{
+    char* download_dir;
+    char* incomplete_dir;
+    tr_file_index_t n;
+    char** names;
+    uint64_t* lengths;
+    bool* dnd;
+};
+
+/* Copies files [first, first+count) clamped to fileCount. */
+static void snapshot_files(tr_torrent const* tor, tr_file_index_t first, tr_file_index_t count, struct files_snapshot* s)
+{
+    memset(s, 0, sizeof(*s));
+
+    tr_sessionLock(tor->session);
+
+    tr_file_index_t const file_count = tor->info.fileCount;
+    if (first < file_count)
+    {
+        s->n = MIN(count, file_count - first);
+        s->download_dir = tr_strdup(tor->downloadDir);
+        s->incomplete_dir = tr_strdup(tor->incompleteDir);
+        s->names = tr_new(char*, s->n);
+        s->lengths = tr_new(uint64_t, s->n);
+        s->dnd = tr_new(bool, s->n);
+
+        for (tr_file_index_t i = 0; i < s->n; ++i)
+        {
+            tr_file const* f = &tor->info.files[first + i];
+            s->names[i] = tr_strdup(f->name);
+            s->lengths[i] = f->length;
+            s->dnd[i] = f->dnd;
+        }
+    }
+
+    tr_sessionUnlock(tor->session);
+}
+
+static void free_files_snapshot(struct files_snapshot* s)
+{
+    for (tr_file_index_t i = 0; i < s->n; ++i)
+    {
+        tr_free(s->names[i]);
+    }
+
+    tr_free(s->names);
+    tr_free(s->lengths);
+    tr_free(s->dnd);
+    tr_free(s->download_dir);
+    tr_free(s->incomplete_dir);
+}
+
+/* No lock required. Returns a newly allocated path or NULL; fills *info on success. */
+static char* find_snapshot_file(struct files_snapshot const* s, tr_file_index_t i, tr_sys_path_info* info)
+{
+    char* const part = build_partial_name(s->names[i]);
+    char const* base;
+    char const* sub;
+    char* ret = NULL;
+
+    if (find_file(s->names[i], part, s->download_dir, s->incomplete_dir, &base, &sub, info))
+    {
+        ret = tr_buildPath(base, sub, NULL); /* sub may point into part: build before freeing it */
+    }
+
+    tr_free(part);
+    return ret;
+}
+
+
 char* tr_torrentFindFile(tr_torrent const* tor, tr_file_index_t fileNum)
 {
     TR_ASSERT(tr_isTorrent(tor));
-    char* ret = NULL;
+    struct files_snapshot s;
+    snapshot_files(tor, fileNum, 1, &s);
 
-    tr_sessionLock(tor->session);
-    if (fileNum < tor->info.fileCount)
-    {
-        ret = tr_torrentFindFileUnlocked(tor, fileNum);
-    }
-    tr_sessionUnlock(tor->session);
+    tr_sys_path_info info;
+    char* const ret = s.n == 1 ? find_snapshot_file(&s, 0, &info) : NULL;
 
+    free_files_snapshot(&s);
     return ret;
 }
 
