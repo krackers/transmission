@@ -32,6 +32,7 @@
 #import "NSStringAdditions.h"
 #import "TrackerNode.h"
 
+#define kPiecesBarMaxPieces (18*18)
 #define ETA_IDLE_DISPLAY_SEC (2*60)
 
 // Accessed from main thread only
@@ -2278,5 +2279,67 @@ static void peersBatchDone(tr_torrent_peers * results, int n, void * ctx) // lib
     NSAssert([NSThread isMainThread], @"torrentForId: must be called on the main thread");
     return [liveTorrents() objectForKey: @(torrentId)];
 }
+
+- (NSData *) piecesBarAmounts
+{
+    return fPiecesBarAmounts;
+}
+
+static void amountFinishedBatchDone(tr_amount_finished * results, int n, void * ctx) // libtransmission thread
+{
+    void (^apply)(tr_amount_finished *, int) = (__bridge_transfer void (^)(tr_amount_finished *, int))ctx;
+    dispatch_async(dispatch_get_main_queue(), ^{
+        apply(results, n);
+        tr_free(results);
+    });
+}
+
++ (void) updatePiecesBarForTorrents: (NSArray *) torrents completion: (void (^)(void)) completion
+{
+    const NSUInteger count = [torrents count];
+    int * ids = malloc(count * sizeof(int));
+    int * sizes = malloc(count * sizeof(int));
+    int n = 0;
+    tr_session * session = NULL;
+
+    for (Torrent * torrent in torrents)
+    {
+        if ([torrent isMagnet])
+            continue;
+        ids[n] = [torrent torrentId];
+        sizes[n] = (int)MIN([torrent pieceCount], kPiecesBarMaxPieces);
+        session = torrent->fSession;
+        n++;
+    }
+
+    if (n == 0)
+    {
+        free(ids);
+        free(sizes);
+        completion();
+        return;
+    }
+
+    void (^apply)(tr_amount_finished *, int) = ^(tr_amount_finished * results, int resultCount) {
+        for (int i = 0; i < resultCount; i++)
+        {
+            if (results[i].id == -1)
+                continue;
+            Torrent * torrent = [Torrent torrentForId: results[i].id]; // nil if removed meanwhile
+            if (!torrent)
+                continue;
+            torrent->fPiecesBarAmounts = [NSData dataWithBytes: results[i].amounts
+                                                        length: results[i].count * sizeof(float)];
+        }
+        completion();
+    };
+
+    // libtransmission internally copies ids/sizes before returning
+    tr_torrentAmountFinishedBatchByIdAsync(session, ids, sizes, n, amountFinishedBatchDone,
+                                           (__bridge_retained void *)[apply copy]);
+    free(ids);
+    free(sizes);
+}
+
 
 @end
