@@ -594,6 +594,14 @@ const NSString* kTemplateIcons[] = {
     [nc addObserver: self selector: @selector(applyFilter)
                     name: @"UpdateGroups" object: nil];
 
+    //refresh pieces bars for rows scrolled into view without waiting for the next stats tick
+    NSClipView * clipView = [[fTableView enclosingScrollView] contentView];
+
+    [clipView setPostsBoundsChangedNotifications: YES];
+    [nc addObserver: self selector: @selector(torrentTableDidScroll:)
+                                                name: NSViewBoundsDidChangeNotification object: clipView];
+
+
     //timer to update the interface every second
     [self updateUI];
     fTimer = [NSTimer scheduledTimerWithTimeInterval: UPDATE_UI_SECONDS target: self
@@ -4519,6 +4527,17 @@ const NSString* kTemplateIcons[] = {
 {
     [self setWindowSizeToFit];
     [self setBottomCountText: YES];
+}
+
+- (void) torrentTableDidScroll: (NSNotification *) notification
+{
+    if (![fDefaults boolForKey: @"PiecesBar"])
+        return;
+
+    // debounce
+    [NSObject cancelPreviousPerformRequestsWithTarget: self selector: @selector(requestPiecesBarUpdate) object: nil];
+    [self performSelector: @selector(requestPiecesBarUpdate) withObject: nil afterDelay: 0.1
+                  inModes: @[NSRunLoopCommonModes]];
 }
 
 - (void) showMainWindow: (id) sender
