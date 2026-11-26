@@ -1803,6 +1803,83 @@ void tr_torrentAvailability(tr_torrent const* tor, int8_t* tab, int size)
     }
 }
 
+tr_amount_finished* tr_torrentAmountFinishedBatchById(tr_session* session, int const* ids, int const* sizes, int n)
+{
+    TR_ASSERT(tr_isSession(session));
+
+    if (n <= 0 || ids == NULL || sizes == NULL)
+        return NULL;
+
+    size_t total = 0;
+    for (int i = 0; i < n; ++i)
+    {
+        if (sizes[i] > 0)
+            total += (size_t)sizes[i];
+    }
+
+    tr_amount_finished* ret = tr_malloc0(sizeof(tr_amount_finished) * n + sizeof(float) * total);
+    float* walk = (float*)(ret + n);
+
+    tr_sessionLock(session);
+
+    for (int i = 0; i < n; ++i)
+    {
+        tr_torrent* tor = tr_torrentFindFromId(session, ids[i]);
+
+        /* tr_cpGetAmountDone() only valid if metadata present */
+        if (tor == NULL || tor->isDeleting || sizes[i] <= 0 || !tr_torrentHasMetadata(tor))
+        {
+            ret[i].id = -1;
+            continue;
+        }
+
+        ret[i].id = ids[i];
+        ret[i].count = sizes[i];
+        ret[i].amounts = walk;
+        tr_cpGetAmountDone(&tor->completion, walk, sizes[i]);
+        walk += sizes[i];
+    }
+
+    tr_sessionUnlock(session);
+    return ret;
+}
+
+struct amount_finished_batch_data
+{
+    tr_session* session;
+    int* ids;
+    int* sizes;
+    int n;
+    tr_amount_finished_batch_func func;
+    void* user_data;
+};
+
+static void amountFinishedBatchByIdImpl(void* vdata)
+{
+    struct amount_finished_batch_data* d = vdata;
+    tr_amount_finished* results = tr_torrentAmountFinishedBatchById(d->session, d->ids, d->sizes, d->n);
+    d->func(results, d->n, d->user_data);
+    tr_free(d->sizes);
+    tr_free(d->ids);
+    tr_free(d);
+}
+
+void tr_torrentAmountFinishedBatchByIdAsync(tr_session* session, int const* ids, int const* sizes, int n,
+    tr_amount_finished_batch_func func, void* user_data)
+{
+    TR_ASSERT(tr_isSession(session));
+    TR_ASSERT(func != NULL);
+
+    struct amount_finished_batch_data* d = tr_new0(struct amount_finished_batch_data, 1);
+    d->session = session;
+    d->ids = tr_memdup(ids, sizeof(int) * n);
+    d->sizes = tr_memdup(sizes, sizeof(int) * n);
+    d->n = n;
+    d->func = func;
+    d->user_data = user_data;
+    tr_runInEventThread(session, amountFinishedBatchByIdImpl, d);
+}
+
 void tr_torrentAmountFinished(tr_torrent const* tor, float* tab, int size)
 {
     tr_torrentLock(tor);

@@ -1605,6 +1605,21 @@ void tr_torrentFilesFree(tr_file_stat* files, tr_file_index_t fileCount);
  **********************************************************************/
 void tr_torrentAvailability(tr_torrent const* torrent, int8_t* tab, int size);
 
+typedef struct tr_amount_finished
+{
+    int id;          /* -1 if removed, being removed, no metadata, or count <= 0 was requested */
+    int count;
+    float* amounts;  /* `count` buckets; points into the same allocation as the results array */
+} tr_amount_finished;
+
+/* Runs on the libtransmission thread. Callee owns `results`: release with a single tr_free(results). */
+typedef void (*tr_amount_finished_batch_func)(tr_amount_finished* results, int n, void* user_data);
+
+/* sizes[i] = number of buckets to compute for ids[i] (see tr_torrentAmountFinished). */
+tr_amount_finished* tr_torrentAmountFinishedBatchById(tr_session* session, int const* ids, int const* sizes, int n);
+void tr_torrentAmountFinishedBatchByIdAsync(tr_session* session, int const* ids, int const* sizes, int n,
+    tr_amount_finished_batch_func func, void* user_data);
+
 void tr_torrentAmountFinished(tr_torrent const* torrent, float* tab, int size);
 
 /**
