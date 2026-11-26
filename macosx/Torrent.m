@@ -2335,7 +2335,7 @@ static void amountFinishedBatchDone(tr_amount_finished * results, int n, void * 
             torrent->fPiecesBarAmounts = [NSData dataWithBytes: results[i].amounts
                                                         length: results[i].count * sizeof(float)];
         }
-        completion();
+        dispatch_async(dispatch_get_main_queue(), completion);
     };
 
     // libtransmission internally copies ids/sizes before returning
