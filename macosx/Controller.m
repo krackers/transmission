@@ -3247,11 +3247,26 @@ const NSString* kTemplateIcons[] = {
         [self setWindowSizeToFit];
 }
 
-- (void) togglePiecesBar: (id) sender
-{
-    [fDefaults setBool: ![fDefaults boolForKey: @"PiecesBar"] forKey: @"PiecesBar"];
+ - (void) togglePiecesBar: (id) sender
+ {
+    const BOOL enable = ![fDefaults boolForKey: @"PiecesBar"];
+    [fDefaults setBool: enable forKey: @"PiecesBar"]; //set first: torrentsNeedingPiecesBar checks it
     [fTableView togglePiecesBar];
-}
+
+    if (enable)
+        [self requestPiecesBarUpdate];
+    else
+    {
+        // the hide animation (TOGGLE_PROGRESS_SECONDS in TorrentTableView.m) keeps drawing from the cache,
+        // so wait until it's done before dropping it
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.5 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+            if ([fDefaults boolForKey: @"PiecesBar"])
+                return; //re-enabled in the meantime
+            for (Torrent * torrent in fTorrents)
+                [torrent clearPiecesBarAmounts];
+        });
+    }
+ }
 
 - (NSArray *) torrentsNeedingPiecesBar
 {
