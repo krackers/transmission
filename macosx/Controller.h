@@ -111,6 +111,7 @@ typedef enum
     BOOL                            fSoundPlaying;
     BOOL                            fStatsRefreshInFlight;
     BOOL                            fStatsRefreshPending;
+    BOOL                            fPiecesBarRequestInFlight;
 }
 
 - (void) openFiles: (NSArray *) filenames addType: (addType) type forcePath: (NSString *) path;

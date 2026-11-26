@@ -643,9 +643,12 @@
         return;
     }
 
-    NSInteger pieceCount = MIN([torrent pieceCount], MAX_PIECES);
-    float * piecesPercent = malloc(pieceCount * sizeof(float));
-    [torrent getAmountFinished: piecesPercent size: pieceCount];
+    // Populated asynchronously
+    NSData *amounts = [torrent piecesBarAmounts];
+    const NSInteger pieceCount = [amounts length] / sizeof(float);
+    if (pieceCount == 0)
+        return;
+    const float *piecesPercent = [amounts bytes];
 
     NSBitmapImageRep * bitmap = [[NSBitmapImageRep alloc] initWithBitmapDataPlanes: nil
                                     pixelsWide: pieceCount pixelsHigh: 1 bitsPerSample: 8 samplesPerPixel: 4 hasAlpha: YES
@@ -671,8 +674,6 @@
         //it's faster to just set color instead of checking previous color
         [bitmap setColor: pieceColor atX: i y: 0];
     }
-
-    free(piecesPercent);
 
     [torrent setPreviousFinishedPieces: [finishedIndexes count] > 0 ? finishedIndexes : nil]; //don't bother saving if none are complete
 

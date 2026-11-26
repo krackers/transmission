@@ -1833,6 +1833,7 @@ const NSString* kTemplateIcons[] = {
         if (fStatsRefreshPending)
             [self updateUI];
     }];
+    [self requestPiecesBarUpdate];
 }
 
 
@@ -3264,6 +3265,38 @@ const NSString* kTemplateIcons[] = {
 {
     [fDefaults setBool: ![fDefaults boolForKey: @"PiecesBar"] forKey: @"PiecesBar"];
     [fTableView togglePiecesBar];
+}
+
+- (NSArray *) torrentsNeedingPiecesBar
+{
+    if (![fDefaults boolForKey: @"PiecesBar"] || ![fWindow isVisible] || [fWindow isMiniaturized] || [NSApp isHidden])
+        return @[];
+
+    const NSRange rows = [fTableView rowsInRect: [fTableView visibleRect]];
+    NSMutableArray * torrents = [NSMutableArray arrayWithCapacity: rows.length];
+    for (NSUInteger row = rows.location; row < NSMaxRange(rows); row++)
+    {
+        id item = [fTableView itemAtRow: row];
+        if ([item isKindOfClass: [Torrent class]]) // exclude groups
+            [torrents addObject: item];
+    }
+    return torrents;
+}
+
+- (void) requestPiecesBarUpdate
+{
+    if (fPiecesBarRequestInFlight)
+        return;
+
+    NSArray * visible = [self torrentsNeedingPiecesBar];
+    if ([visible count] == 0)
+        return;
+
+    fPiecesBarRequestInFlight = YES;
+    [Torrent updatePiecesBarForTorrents: visible completion: ^{
+        fPiecesBarRequestInFlight = NO;
+        [fTableView setNeedsDisplayInRect: [fTableView visibleRect]];
+    }];
 }
 
 - (void) toggleAvailabilityBar: (id) sender
