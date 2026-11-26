@@ -1810,29 +1810,7 @@ const NSString* kTemplateIcons[] = {
 
 - (void) updateUI
 {
-    if (fQuitting)
-        return;
-    if (fStatsRefreshInFlight)
-    {
-        fStatsRefreshPending = YES;
-        return;
-    }
-
-    fStatsRefreshInFlight = YES;
-    fStatsRefreshPending = NO;
-    [Torrent updateTorrentsAsync: fTorrents completion: ^(BOOL filterInputsChanged) {
-        fStatsRefreshInFlight = NO;
-        if (fQuitting)
-            return;
-        [self redisplayUI];
-        if (filterInputsChanged) {
-            [self updateForStateChange];
-        }
-        // Ensure that a call to updateUI made while waiting
-        // for a callback immediately triggers another update
-        if (fStatsRefreshPending)
-            [self updateUI];
-    }];
+    [self requestTorrentStatusUpdate];
     [self requestPiecesBarUpdate];
 }
 
@@ -3283,21 +3261,63 @@ const NSString* kTemplateIcons[] = {
     return torrents;
 }
 
+- (void) requestTorrentStatusUpdate
+{
+    if (fQuitting)
+        return;
+    if (fStatsRefreshInFlight)
+    {
+        fStatsRefreshPending = YES;
+        return;
+    }
+
+    fStatsRefreshInFlight = YES;
+    fStatsRefreshPending = NO;
+    [Torrent updateTorrentsAsync: fTorrents completion: ^(BOOL filterInputsChanged) {
+        fStatsRefreshInFlight = NO;
+        if (fQuitting)
+            return;
+        [self redisplayUI];
+        if (filterInputsChanged) {
+            [self updateForStateChange];
+        }
+        // Ensure that a call made while waiting
+        // for a callback immediately triggers another update
+        if (fStatsRefreshPending)
+            [self requestTorrentStatusUpdate];
+    }];
+}
+
 - (void) requestPiecesBarUpdate
 {
-    if (fPiecesBarRequestInFlight)
+    if (fQuitting)
         return;
+
+    if (fPiecesBarRequestInFlight)
+    {
+        fPiecesBarRequestPending = YES;
+        return;
+    }
 
     NSArray * visible = [self torrentsNeedingPiecesBar];
     if ([visible count] == 0)
         return;
 
     fPiecesBarRequestInFlight = YES;
+    fPiecesBarRequestPending = NO;
     [Torrent updatePiecesBarForTorrents: visible completion: ^{
         fPiecesBarRequestInFlight = NO;
+        if (fQuitting)
+            return;
+        // trigger redraw
         [fTableView setNeedsDisplayInRect: [fTableView visibleRect]];
+        // Ensure that a call made while waiting for the callback
+        // immediately triggers another update
+        if (fPiecesBarRequestPending)
+            [self requestPiecesBarUpdate];
     }];
 }
+
 
 - (void) toggleAvailabilityBar: (id) sender
 {
