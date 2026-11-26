@@ -68,6 +68,8 @@ typedef enum {
 
     BOOL fTimeMachineExcludeInitialized;
     uint64_t fTimeMachineExcludeLastHaveTotal;
+
+    NSData * fPiecesBarAmounts; // floats
 }
 
 - (id) initWithPath: (NSString *) path location: (NSString *) location deleteTorrentFile: (BOOL) torrentDelete
@@ -265,4 +267,6 @@ typedef enum {
 - (NSInteger) stateSortKey;
 - (NSString *) trackerSortKey;
 
+- (NSData *) piecesBarAmounts;
++ (void) updatePiecesBarForTorrents: (NSArray *) torrents completion: (void (^)(void)) completion;
 @end

@@ -59,8 +59,6 @@
 
 #define PIECES_TOTAL_PERCENT 0.6
 
-#define MAX_PIECES (18*18)
-
 @interface TorrentCell (Private)
 
 - (void) drawBar: (NSRect) barRect;
