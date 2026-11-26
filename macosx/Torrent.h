@@ -269,4 +269,6 @@ typedef enum {
 
 - (NSData *) piecesBarAmounts;
 + (void) updatePiecesBarForTorrents: (NSArray *) torrents completion: (void (^)(void)) completion;
+- (void) clearPiecesBarAmounts;
+
 @end

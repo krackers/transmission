@@ -2285,6 +2285,10 @@ static void peersBatchDone(tr_torrent_peers * results, int n, void * ctx) // lib
     return fPiecesBarAmounts;
 }
 
+- (void) clearPiecesBarAmounts {
+    fPiecesBarAmounts = nil;
+}
+
 static void amountFinishedBatchDone(tr_amount_finished * results, int n, void * ctx) // libtransmission thread
 {
     void (^apply)(tr_amount_finished *, int) = (__bridge_transfer void (^)(tr_amount_finished *, int))ctx;
