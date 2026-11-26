@@ -436,7 +436,7 @@ static void statBatchDone(tr_stat * stats, int n, void * ctx) // invoked from li
     const NSUInteger n = [torrents count];
     if (n == 0)
     {
-        completion(NO);
+        dispatch_async(dispatch_get_main_queue(), ^{completion(NO); });
         return;
     }
     const uint64_t reqSeq = ++gStatSeq;
