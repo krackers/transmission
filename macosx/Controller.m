@@ -1819,7 +1819,6 @@ const NSString* kTemplateIcons[] = {
 - (void) updateUI
 {
     [self requestTorrentStatusUpdate];
-    [self requestPiecesBarUpdate];
 }
 
 
@@ -2653,7 +2652,7 @@ const NSString* kTemplateIcons[] = {
     [self setBottomCountText: groupRows || filterStatus || filterGroup || searchStrings];
 
     [self setWindowSizeToFit];
-    [self requestPiecesBarUpdate];
+    [self setNeedsPiecesBarUpdate];
 
     if (fAddingTransfers)
     {
@@ -3306,11 +3305,27 @@ const NSString* kTemplateIcons[] = {
         if (filterInputsChanged) {
             [self updateForStateChange];
         }
+        // After the sorting and filtering, so visible set reflects reordering
+        [self setNeedsPiecesBarUpdate];
         // Ensure that a call made while waiting
         // for a callback immediately triggers another update
         if (fStatsRefreshPending)
             [self requestTorrentStatusUpdate];
     }];
+}
+
+- (void) setNeedsPiecesBarUpdate
+{
+    [self schedulePiecesBarUpdateAfterDelay: 0.0];
+}
+
+- (void) schedulePiecesBarUpdateAfterDelay: (NSTimeInterval) delay
+{
+    if (![fDefaults boolForKey: @"PiecesBar"])
+        return;
+    [NSObject cancelPreviousPerformRequestsWithTarget: self selector: @selector(requestPiecesBarUpdate) object: nil];
+    [self performSelector: @selector(requestPiecesBarUpdate) withObject: nil afterDelay: delay
+                  inModes: @[NSRunLoopCommonModes]];
 }
 
 - (void) requestPiecesBarUpdate
@@ -4544,17 +4559,12 @@ const NSString* kTemplateIcons[] = {
 {
     [self setWindowSizeToFit];
     [self setBottomCountText: YES];
+    [self setNeedsPiecesBarUpdate];
 }
 
 - (void) torrentTableDidScroll: (NSNotification *) notification
 {
-    if (![fDefaults boolForKey: @"PiecesBar"])
-        return;
-
-    // debounce
-    [NSObject cancelPreviousPerformRequestsWithTarget: self selector: @selector(requestPiecesBarUpdate) object: nil];
-    [self performSelector: @selector(requestPiecesBarUpdate) withObject: nil afterDelay: 0.1
-                  inModes: @[NSRunLoopCommonModes]];
+    [self schedulePiecesBarUpdateAfterDelay: 0.1]; // debounce
 }
 
 - (void) showMainWindow: (id) sender
