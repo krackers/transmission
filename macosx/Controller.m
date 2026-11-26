@@ -2653,6 +2653,7 @@ const NSString* kTemplateIcons[] = {
     [self setBottomCountText: groupRows || filterStatus || filterGroup || searchStrings];
 
     [self setWindowSizeToFit];
+    [self requestPiecesBarUpdate];
 
     if (fAddingTransfers)
     {
@@ -3270,7 +3271,8 @@ const NSString* kTemplateIcons[] = {
 
 - (NSArray *) torrentsNeedingPiecesBar
 {
-    if (![fDefaults boolForKey: @"PiecesBar"] || ![fWindow isVisible] || [fWindow isMiniaturized] || [NSApp isHidden])
+    if (![fDefaults boolForKey: @"PiecesBar"] || ![fWindow isVisible] || [fWindow isMiniaturized] || [NSApp isHidden]
+            || !([fWindow occlusionState] & NSWindowOcclusionStateVisible))
         return @[];
 
     const NSRange rows = [fTableView rowsInRect: [fTableView visibleRect]];
