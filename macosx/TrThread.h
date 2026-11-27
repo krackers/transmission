@@ -21,7 +21,22 @@
  *****************************************************************************/
 
 #pragma once
+
+#import <Cocoa/Cocoa.h>
+
 #include <libtransmission/transmission.h>
+
+// A unit of libtransmission work: work runs on the lib thread under the session lock,
+// apply runs on main with work's result. Immutable once created.
+@interface TRLibRequest : NSObject
+- (instancetype) initWithWork: (id (^)(void)) work apply: (void (^)(id result)) apply;
+@property (nonatomic, readonly, copy) id (^work)(void);
+@property (nonatomic, readonly, copy) void (^apply)(id result);
+@end
+
+// Runs all requests in one event-thread pass under one lock hold, applies them in order in one main-queue
+// block, then calls completion.
+void TRRunRequestsOnLibThread(tr_session * session, NSArray<TRLibRequest *> * requests, void (^completion)(void));
 
 /** 
  * Runs work on the libtransmission thread with the session lock held, then completion on main with its result.

@@ -28,6 +28,18 @@ static void runBlockTrampoline(void * ctx) // libtransmission thread
     block();
 }
 
+@implementation TRLibRequest
+- (instancetype) initWithWork: (id (^)(void)) work apply: (void (^)(id result)) apply
+{
+    if ((self = [super init]))
+    {
+        _work = [work copy];
+        _apply = [apply copy];
+    }
+    return self;
+}
+@end
+
 void TRRunOnLibThread(tr_session * session, id (^work)(void), void (^completion)(id result))
 {
     NSCParameterAssert(session != NULL);
@@ -45,4 +57,23 @@ void TRRunOnLibThread(tr_session * session, id (^work)(void), void (^completion)
     };
 
     tr_sessionRunLockedInEventThread(session, runBlockTrampoline, (__bridge_retained void *)[job copy]);
+}
+
+void TRRunRequestsOnLibThread(tr_session * session, NSArray<TRLibRequest *> * requests, void (^completion)(void))
+{
+    NSArray * const reqs = [requests copy]; // immutable snapshot, safe to read from the lib thread
+
+    TRRunOnLibThread(session, ^id {
+        NSMutableArray * results = [NSMutableArray arrayWithCapacity: [reqs count]];
+        for (TRLibRequest * r in reqs)
+            [results addObject: r.work() ?: [NSNull null]];
+        return results;
+    }, ^(NSArray * results) {
+        [reqs enumerateObjectsUsingBlock: ^(TRLibRequest * r, NSUInteger i, BOOL * stop) {
+            id result = results[i];
+            r.apply(result == [NSNull null] ? nil : result);
+        }];
+        if (completion)
+            completion();
+    });
 }
