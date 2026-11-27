@@ -444,23 +444,20 @@ bool trashDataFile(const char * filename, tr_error ** error)
     tr_free(stats);
 }
 
-+ (void) updateTorrentsAsync: (NSArray *) torrents completion: (void (^)(BOOL filterInputsChanged)) completion
++ (TRLibRequest *) statsRequestForTorrents: (NSArray *) torrents completion: (void (^)(BOOL filterInputsChanged)) completion
 {
     const NSUInteger n = [torrents count];
     if (n == 0)
-    {
-        dispatch_async(dispatch_get_main_queue(), ^{ completion(NO); });
-        return;
-    }
+        return nil;
 
     const uint64_t reqSeq = ++gStatSeq;
     tr_session * const session = ((Torrent *)torrents[0])->fSession;
     NSData * const idData = TRIdDataForTorrents(torrents);
 
-    TRRunOnLibThread(session, ^id {
+    return [[TRLibRequest alloc] initWithWork: ^id {
         tr_stat * stats = tr_torrentStatBatchById(session, [idData bytes], (int)n);
         return TRDataOwningBuffer(stats, n * sizeof(tr_stat), ^(void * b) { tr_free(b); });
-    }, ^(NSData * statData) {
+    } apply: ^(NSData * statData) {
         const tr_stat * stats = [statData bytes];
         BOOL changed = NO;
         for (NSUInteger i = 0; stats != NULL && i < n; i++)
@@ -475,7 +472,18 @@ bool trashDataFile(const char * filename, tr_error ** error)
             changed |= [torrent applyStat: &stats[i]];
         }
         completion(changed);
-    });
+    }];
+}
+
++ (void) updateTorrentsAsync: (NSArray *) torrents completion: (void (^)(BOOL filterInputsChanged)) completion
+{
+    TRLibRequest * r = [self statsRequestForTorrents: torrents completion: completion];
+    if (!r)
+    {
+        dispatch_async(dispatch_get_main_queue(), ^{ completion(NO); });
+        return;
+    }
+    TRRunRequestsOnLibThread(((Torrent *)torrents[0])->fSession, @[ r ], nil);
 }
 
 - (void) startTransferIgnoringQueue: (BOOL) ignoreQueue
@@ -2294,16 +2302,8 @@ bool trashDataFile(const char * filename, tr_error ** error)
     fPiecesBarAmounts = nil;
 }
 
-static void amountFinishedBatchDone(tr_amount_finished * results, int n, void * ctx) // libtransmission thread
-{
-    void (^apply)(tr_amount_finished *, int) = (__bridge_transfer void (^)(tr_amount_finished *, int))ctx;
-    dispatch_async(dispatch_get_main_queue(), ^{
-        apply(results, n);
-        tr_free(results);
-    });
-}
-
-+ (void) updatePiecesBarForTorrents: (NSArray *) torrents completion: (void (^)(void)) completion
+// nil if there's nothing to do (no non-magnet torrents)
++ (TRLibRequest *) piecesBarRequestForTorrents: (NSArray *) torrents
 {
     NSMutableData * idBuffer = [NSMutableData dataWithCapacity: [torrents count] * sizeof(int)];
     NSMutableData * sizeBuffer = [NSMutableData dataWithCapacity: [torrents count] * sizeof(int)];
@@ -2322,19 +2322,12 @@ static void amountFinishedBatchDone(tr_amount_finished * results, int n, void * 
 
     const int n = (int)([idBuffer length] / sizeof(int));
     if (n == 0)
-    {
-        if (completion)
-            dispatch_async(dispatch_get_main_queue(), completion);
-        return;
-    }
+        return nil;
 
-    NSData * const idData = [idBuffer copy];
-    NSData * const sizeData = [sizeBuffer copy];
-
-    TRRunOnLibThread(session, ^id {
+    return [[TRLibRequest alloc] initWithWork: ^id {
         tr_amount_finished * results = tr_torrentAmountFinishedBatchById(session, [idData bytes], [sizeData bytes], n);
         return TRDataOwningBuffer(results, n * sizeof(tr_amount_finished), ^(void * b) { tr_free(b); });
-    }, ^(NSData * data) {
+    } apply: ^(NSData * data) {
         const tr_amount_finished * results = [data bytes];
         for (int i = 0; results != NULL && i < n; i++)
         {
@@ -2346,9 +2339,19 @@ static void amountFinishedBatchDone(tr_amount_finished * results, int n, void * 
             torrent->fPiecesBarAmounts = [NSData dataWithBytes: results[i].amounts
                                                         length: results[i].count * sizeof(float)];
         }
+    }];
+}
+
++ (void) updatePiecesBarForTorrents: (NSArray *) torrents completion: (void (^)(void)) completion
+{
+    TRLibRequest * r = [self piecesBarRequestForTorrents: torrents];
+    if (!r)
+    {
         if (completion)
-            completion();
-    });
+            dispatch_async(dispatch_get_main_queue(), completion);
+        return;
+    }
+    TRRunRequestsOnLibThread(((Torrent *)[torrents firstObject])->fSession, @[ r ], completion);
 }
 
 - (void) withHandleOnLibThread: (id (^)(tr_torrent * tor)) work
