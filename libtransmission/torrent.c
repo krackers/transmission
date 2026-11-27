@@ -1583,33 +1583,6 @@ tr_stat* tr_torrentStatBatchById(tr_session* session, int const* ids, int n)
     return ret;
 }
 
-struct stat_batch_data
-{
-    tr_session* session;
-    int* ids;
-    int n;
-    tr_stat_batch_func func;
-    void* user_data;
-};
-static void statBatchByIdImpl(void* vdata)
-{
-    struct stat_batch_data* d = vdata;
-    tr_stat* stats = tr_torrentStatBatchById(d->session, d->ids, d->n);
-    d->func(stats, d->n, d->user_data);
-    tr_free(d->ids);
-    tr_free(d);
-}
-void tr_torrentStatBatchByIdAsync(tr_session* session, int const* ids, int n, tr_stat_batch_func func, void* user_data)
-{
-    struct stat_batch_data* d = tr_new0(struct stat_batch_data, 1);
-    d->session = session;
-    d->ids = tr_memdup(ids, sizeof(int) * n);
-    d->n = n;
-    d->func = func;
-    d->user_data = user_data;
-    tr_runInEventThread(session, statBatchByIdImpl, d);
-}
-
 /***
 ****
 ***/
@@ -1757,35 +1730,6 @@ void tr_torrentPeersBatchFree(tr_torrent_peers* results, int n)
     tr_free(results);
 }
 
-struct peers_batch_data
-{
-    tr_session* session;
-    int* ids;
-    int n;
-    tr_peers_batch_func func;
-    void* user_data;
-};
-
-static void peersBatchByIdImpl(void* vdata)
-{
-    struct peers_batch_data* d = vdata;
-    tr_torrent_peers* results = tr_torrentPeersBatchById(d->session, d->ids, d->n);
-    d->func(results, d->n, d->user_data); /* callee owns results */
-    tr_free(d->ids);
-    tr_free(d);
-}
-
-void tr_torrentPeersBatchByIdAsync(tr_session* session, int const* ids, int n, tr_peers_batch_func func, void* user_data)
-{
-    struct peers_batch_data* d = tr_new0(struct peers_batch_data, 1);
-    d->session = session;
-    d->ids = tr_memdup(ids, sizeof(int) * n);
-    d->n = n;
-    d->func = func;
-    d->user_data = user_data;
-    tr_runInEventThread(session, peersBatchByIdImpl, d);
-}
-
 tr_tracker_stat* tr_torrentTrackers(tr_torrent const* tor, int* setmeTrackerCount)
 {
     TR_ASSERT(tr_isTorrent(tor));
@@ -1851,42 +1795,6 @@ tr_amount_finished* tr_torrentAmountFinishedBatchById(tr_session* session, int c
 
     tr_sessionUnlock(session);
     return ret;
-}
-
-struct amount_finished_batch_data
-{
-    tr_session* session;
-    int* ids;
-    int* sizes;
-    int n;
-    tr_amount_finished_batch_func func;
-    void* user_data;
-};
-
-static void amountFinishedBatchByIdImpl(void* vdata)
-{
-    struct amount_finished_batch_data* d = vdata;
-    tr_amount_finished* results = tr_torrentAmountFinishedBatchById(d->session, d->ids, d->sizes, d->n);
-    d->func(results, d->n, d->user_data);
-    tr_free(d->sizes);
-    tr_free(d->ids);
-    tr_free(d);
-}
-
-void tr_torrentAmountFinishedBatchByIdAsync(tr_session* session, int const* ids, int const* sizes, int n,
-    tr_amount_finished_batch_func func, void* user_data)
-{
-    TR_ASSERT(tr_isSession(session));
-    TR_ASSERT(func != NULL);
-
-    struct amount_finished_batch_data* d = tr_new0(struct amount_finished_batch_data, 1);
-    d->session = session;
-    d->ids = tr_memdup(ids, sizeof(int) * n);
-    d->sizes = tr_memdup(sizes, sizeof(int) * n);
-    d->n = n;
-    d->func = func;
-    d->user_data = user_data;
-    tr_runInEventThread(session, amountFinishedBatchByIdImpl, d);
 }
 
 void tr_torrentAmountFinished(tr_torrent const* tor, float* tab, int size)
