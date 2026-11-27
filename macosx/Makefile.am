@@ -163,6 +163,8 @@ EXTRA_DIST = \
     TrackerNode.m \
     TrackerTableView.h \
     TrackerTableView.m \
+    TrThread.h \
+    TrThread.m \
     URLSheetWindowController.h \
     URLSheetWindowController.m \
     WebSeedTableView.h \

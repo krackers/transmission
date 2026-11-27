@@ -56,34 +56,6 @@ static NSData * TRIdDataForTorrents(NSArray * torrents)
     return [data copy];
 }
 
-static void runBlockTrampoline(void * ctx) // libtransmission thread
-{
-    void (^block)(void) = (__bridge_transfer void (^)(void))ctx;
-    block();
-}
-
-// Runs work on the libtransmission thread with the session lock held, then completion on main with its result.
-// work must copy everything out, must not touch main-thread state, and must never dispatch_sync to main.
-// If the session is closing, neither block may run.
-static void TRRunOnLibThread(tr_session * session, id (^work)(void), void (^completion)(id result))
-{
-    NSCParameterAssert(session != NULL);
-    NSCParameterAssert(work != nil);
-    NSCParameterAssert(completion != nil);
-
-    void (^job)(void) = ^{
-        id result = nil;
-        @autoreleasepool
-        {
-            result = work();
-        }
-        // still under the session lock here (held by tr_sessionRunLockedInEventThread)
-        dispatch_async(dispatch_get_main_queue(), ^{ completion(result); });
-    };
-
-    tr_sessionRunLockedInEventThread(session, runBlockTrampoline, (__bridge_retained void *)[job copy]);
-}
-
 // Accessed from main thread only
 // Sequence number to avoid writing stale stat result on delayed callback
 static uint64_t gStatSeq;
