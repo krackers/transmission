@@ -3115,3 +3115,33 @@ void tr_sessionRemoveTorrent(tr_session* session, tr_torrent* tor)
     TR_ASSERT(session->torrentCount >= 1);
     session->torrentCount--;
 }
+
+struct locked_call
+{
+    tr_session* session;
+    tr_session_func func;
+    void* user_data;
+};
+
+static void runLockedImpl(void* vdata)
+{
+    struct locked_call* const c = vdata;
+
+    tr_sessionLock(c->session);
+    (*c->func)(c->user_data);
+    tr_sessionUnlock(c->session);
+
+    tr_free(c);
+}
+
+void tr_sessionRunLockedInEventThread(tr_session* session, tr_session_func func, void* user_data)
+{
+    TR_ASSERT(tr_isSession(session));
+    TR_ASSERT(func != NULL);
+
+    struct locked_call* c = tr_new(struct locked_call, 1);
+    c->session = session;
+    c->func = func;
+    c->user_data = user_data;
+    tr_runInEventThread(session, runLockedImpl, c);
+}

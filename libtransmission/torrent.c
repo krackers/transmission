@@ -85,6 +85,15 @@ tr_torrent* tr_torrentFindFromId(tr_session* session, int id)
     return tr_ptrArrayFindSorted(&session->torrentsSortedById, &id, compareKeyToTorrentId);
 }
 
+tr_torrent* tr_torrentFindLiveFromId(tr_session* session, int id)
+{
+    TR_ASSERT(tr_isSession(session));
+    TR_ASSERT(tr_sessionIsLocked(session));
+
+    tr_torrent* tor = tr_torrentFindFromId(session, id);
+    return (tor != NULL && !tor->isDeleting) ? tor : NULL;
+}
+
 static int compareKeyToTorrentHashString(void const* va, void const* vb)
 {
     tr_torrent const* a = va;

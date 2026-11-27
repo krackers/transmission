@@ -136,6 +136,18 @@ char const* tr_getDefaultDownloadDir(void);
 #define TR_DEFAULT_PEER_LIMIT_GLOBAL_STR "200"
 #define TR_DEFAULT_PEER_LIMIT_TORRENT_STR "50"
 
+typedef void (*tr_session_func)(void* user_data);
+
+ /**
+ * Queue func to run on the libtransmission event thread with the session lock held.
+ * Runs synchronously if called from the event thread.
+ * func may call any libtransmission API (lock is recursive),
+ * but must not block, and must never wait synchronously for the client's main thread.
+ * Lock allows for composing multiple operations that must happen together.
+ * If the session is closing, callback may never run.
+ */
+void tr_sessionRunLockedInEventThread(tr_session* session, tr_session_func func, void* user_data);
+
 /**
  * Add libtransmission's default settings to the benc dictionary.
  *
@@ -1100,6 +1112,12 @@ uint64_t tr_torrentGetBytesLeftToAllocate(tr_torrent const* torrent);
 int tr_torrentId(tr_torrent const* torrent);
 
 tr_torrent* tr_torrentFindFromId(tr_session* session, int id);
+
+/**
+ * Like tr_torrentFindFromId(), but returns NULL for torrents that are being removed.
+ * Only valid inside locked session; don't keep the pointer after unlock.
+ */
+tr_torrent* tr_torrentFindLiveFromId(tr_session* session, int id);
 
 tr_torrent* tr_torrentFindFromHash(tr_session* session, uint8_t const* hash);
 
