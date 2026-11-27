@@ -35,6 +35,55 @@
 #define kPiecesBarMaxPieces (18*18)
 #define ETA_IDLE_DISPLAY_SEC (2*60)
 
+// Takes ownership of a libtransmission-allocated buffer. freeBuffer runs when the NSData is
+// deallocated, normally on main after the completion has finished with it.
+static NSData * TRDataOwningBuffer(void * bytes, NSUInteger length, void (^freeBuffer)(void * bytes))
+{
+    if (bytes == NULL || length == 0)
+        return nil;
+    return [[NSData alloc] initWithBytesNoCopy: bytes length: length
+                                   deallocator: ^(void * b, NSUInteger len) { freeBuffer(b); }];
+}
+
+// Immutable, so it's safe to read from the libtransmission thread
+static NSData * TRIdDataForTorrents(NSArray * torrents)
+{
+    NSMutableData * data = [NSMutableData dataWithLength: [torrents count] * sizeof(int)];
+    int * ids = [data mutableBytes];
+    NSUInteger i = 0;
+    for (Torrent * torrent in torrents)
+        ids[i++] = [torrent torrentId];
+    return [data copy];
+}
+
+static void runBlockTrampoline(void * ctx) // libtransmission thread
+{
+    void (^block)(void) = (__bridge_transfer void (^)(void))ctx;
+    block();
+}
+
+// Runs work on the libtransmission thread with the session lock held, then completion on main with its result.
+// work must copy everything out, must not touch main-thread state, and must never dispatch_sync to main.
+// If the session is closing, neither block may run.
+static void TRRunOnLibThread(tr_session * session, id (^work)(void), void (^completion)(id result))
+{
+    NSCParameterAssert(session != NULL);
+    NSCParameterAssert(work != nil);
+    NSCParameterAssert(completion != nil);
+
+    void (^job)(void) = ^{
+        id result = nil;
+        @autoreleasepool
+        {
+            result = work();
+        }
+        // still under the session lock here (held by tr_sessionRunLockedInEventThread)
+        dispatch_async(dispatch_get_main_queue(), ^{ completion(result); });
+    };
+
+    tr_sessionRunLockedInEventThread(session, runBlockTrampoline, (__bridge_retained void *)[job copy]);
+}
+
 // Accessed from main thread only
 // Sequence number to avoid writing stale stat result on delayed callback
 static uint64_t gStatSeq;
@@ -423,31 +472,26 @@ bool trashDataFile(const char * filename, tr_error ** error)
     tr_free(stats);
 }
 
-static void statBatchDone(tr_stat * stats, int n, void * ctx) // invoked from libtransmission thread
-{
-    void (^apply)(tr_stat *, int) = (__bridge_transfer void (^)(tr_stat *, int))ctx;
-    dispatch_async(dispatch_get_main_queue(), ^{
-        apply(stats, n);
-        tr_free(stats);
-    });
-}
 + (void) updateTorrentsAsync: (NSArray *) torrents completion: (void (^)(BOOL filterInputsChanged)) completion
 {
     const NSUInteger n = [torrents count];
     if (n == 0)
     {
-        dispatch_async(dispatch_get_main_queue(), ^{completion(NO); });
+        dispatch_async(dispatch_get_main_queue(), ^{ completion(NO); });
         return;
     }
+
     const uint64_t reqSeq = ++gStatSeq;
-    int * ids = malloc(n * sizeof(int));
+    tr_session * const session = ((Torrent *)torrents[0])->fSession;
+    NSData * const idData = TRIdDataForTorrents(torrents);
 
-    for (NSUInteger i = 0; i < n; i++)
-        ids[i] = [(Torrent *)torrents[i] torrentId];
-
-    void (^apply)(tr_stat *, int) = ^(tr_stat * stats, int count) {
+    TRRunOnLibThread(session, ^id {
+        tr_stat * stats = tr_torrentStatBatchById(session, [idData bytes], (int)n);
+        return TRDataOwningBuffer(stats, n * sizeof(tr_stat), ^(void * b) { tr_free(b); });
+    }, ^(NSData * statData) {
+        const tr_stat * stats = [statData bytes];
         BOOL changed = NO;
-        for (int i = 0; i < count; i++)
+        for (NSUInteger i = 0; stats != NULL && i < n; i++)
         {
             if (stats[i].id == -1)
                 continue;
@@ -459,9 +503,7 @@ static void statBatchDone(tr_stat * stats, int n, void * ctx) // invoked from li
             changed |= [torrent applyStat: &stats[i]];
         }
         completion(changed);
-    };
-    tr_torrentStatBatchByIdAsync(((Torrent *)torrents[0])->fSession, ids, (int)n, statBatchDone, (__bridge_retained void *)[apply copy]);
-    free(ids);
+    });
 }
 
 - (void) startTransferIgnoringQueue: (BOOL) ignoreQueue
@@ -1174,33 +1216,29 @@ static void statBatchDone(tr_stat * stats, int n, void * ctx) // invoked from li
     return webSeeds;
 }
 
-static void peersBatchDone(tr_torrent_peers * results, int n, void * ctx) // libtransmission thread
-{
-    void (^apply)(tr_torrent_peers *, int) = (__bridge_transfer void (^)(tr_torrent_peers *, int))ctx;
-    dispatch_async(dispatch_get_main_queue(), ^{
-        apply(results, n);
-        tr_torrentPeersBatchFree(results, n);
-    });
-}
-
 + (void) fetchPeersForTorrents: (NSArray *) torrents
                     completion: (void (^)(NSArray * peers, NSArray * webSeeds)) completion
 {
     const NSUInteger n = [torrents count];
     if (n == 0)
     {
-        completion(@[], @[]);
+        dispatch_async(dispatch_get_main_queue(), ^{ completion(@[], @[]); });
         return;
     }
 
-    int * ids = malloc(n * sizeof(int));
-    for (NSUInteger i = 0; i < n; i++)
-        ids[i] = [(Torrent *)torrents[i] torrentId];
+    tr_session * const session = ((Torrent *)torrents[0])->fSession;
+    NSData * const idData = TRIdDataForTorrents(torrents);
+    const int count = (int)n;
 
-    void (^apply)(tr_torrent_peers *, int) = ^(tr_torrent_peers * results, int count) {
+    TRRunOnLibThread(session, ^id {
+        tr_torrent_peers * results = tr_torrentPeersBatchById(session, [idData bytes], count);
+        return TRDataOwningBuffer(results, n * sizeof(tr_torrent_peers),
+                                  ^(void * b) { tr_torrentPeersBatchFree(b, count); });
+    }, ^(NSData * data) {
+        const tr_torrent_peers * results = [data bytes];
         NSMutableArray * peers = [NSMutableArray array];
         NSMutableArray * webSeeds = [NSMutableArray array];
-        for (int i = 0; i < count; i++)
+        for (NSUInteger i = 0; results != NULL && i < n; i++)
         {
             if (results[i].id == -1)
                 continue;
@@ -1212,13 +1250,8 @@ static void peersBatchDone(tr_torrent_peers * results, int n, void * ctx) // lib
                                                                      count: results[i].webseedCount]];
         }
         completion(peers, webSeeds);
-    };
-
-    tr_torrentPeersBatchByIdAsync(((Torrent *)torrents[0])->fSession, ids, (int)n, peersBatchDone,
-                                  (__bridge_retained void *)[apply copy]);
-    free(ids);
+    });
 }
-
 
 - (NSString *) progressString
 {
@@ -2300,32 +2333,38 @@ static void amountFinishedBatchDone(tr_amount_finished * results, int n, void * 
 
 + (void) updatePiecesBarForTorrents: (NSArray *) torrents completion: (void (^)(void)) completion
 {
-    const NSUInteger count = [torrents count];
-    int * ids = malloc(count * sizeof(int));
-    int * sizes = malloc(count * sizeof(int));
-    int n = 0;
+    NSMutableData * idBuffer = [NSMutableData dataWithCapacity: [torrents count] * sizeof(int)];
+    NSMutableData * sizeBuffer = [NSMutableData dataWithCapacity: [torrents count] * sizeof(int)];
     tr_session * session = NULL;
 
     for (Torrent * torrent in torrents)
     {
         if ([torrent isMagnet])
             continue;
-        ids[n] = [torrent torrentId];
-        sizes[n] = (int)MIN([torrent pieceCount], kPiecesBarMaxPieces);
+        const int torrentId = [torrent torrentId];
+        const int size = (int)MIN([torrent pieceCount], kPiecesBarMaxPieces);
+        [idBuffer appendBytes: &torrentId length: sizeof(int)];
+        [sizeBuffer appendBytes: &size length: sizeof(int)];
         session = torrent->fSession;
-        n++;
     }
 
+    const int n = (int)([idBuffer length] / sizeof(int));
     if (n == 0)
     {
-        free(ids);
-        free(sizes);
-        completion();
+        if (completion)
+            dispatch_async(dispatch_get_main_queue(), completion);
         return;
     }
 
-    void (^apply)(tr_amount_finished *, int) = ^(tr_amount_finished * results, int resultCount) {
-        for (int i = 0; i < resultCount; i++)
+    NSData * const idData = [idBuffer copy];
+    NSData * const sizeData = [sizeBuffer copy];
+
+    TRRunOnLibThread(session, ^id {
+        tr_amount_finished * results = tr_torrentAmountFinishedBatchById(session, [idData bytes], [sizeData bytes], n);
+        return TRDataOwningBuffer(results, n * sizeof(tr_amount_finished), ^(void * b) { tr_free(b); });
+    }, ^(NSData * data) {
+        const tr_amount_finished * results = [data bytes];
+        for (int i = 0; results != NULL && i < n; i++)
         {
             if (results[i].id == -1)
                 continue;
@@ -2335,15 +2374,30 @@ static void amountFinishedBatchDone(tr_amount_finished * results, int n, void * 
             torrent->fPiecesBarAmounts = [NSData dataWithBytes: results[i].amounts
                                                         length: results[i].count * sizeof(float)];
         }
-        dispatch_async(dispatch_get_main_queue(), completion);
-    };
-
-    // libtransmission internally copies ids/sizes before returning
-    tr_torrentAmountFinishedBatchByIdAsync(session, ids, sizes, n, amountFinishedBatchDone,
-                                           (__bridge_retained void *)[apply copy]);
-    free(ids);
-    free(sizes);
+        if (completion)
+            completion();
+    });
 }
 
+- (void) withHandleOnLibThread: (id (^)(tr_torrent * tor)) work
+                    completion: (void (^)(BOOL found, id result)) completion
+{
+    NSAssert([NSThread isMainThread], @"withHandleOnLibThread: must be called on the main thread");
+
+    tr_session * const session = fSession;
+    const int torrentId = fTorrentId;
+
+    TRRunOnLibThread(session, ^id {
+        tr_torrent * tor = tr_torrentFindLiveFromId(session, torrentId);
+        if (tor == NULL)
+            return nil;
+        return work(tor) ?: [NSNull null]; // distinguish "not found" apart from "work returned nil"
+    }, ^(id result) {
+        if (result == nil)
+            completion(NO, nil);
+        else
+            completion(YES, result == [NSNull null] ? nil : result);
+    });
+}
 
 @end

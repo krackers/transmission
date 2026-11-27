@@ -1466,10 +1466,7 @@ typedef struct tr_torrent_peers
     int webseedCount;
 } tr_torrent_peers;
 
-typedef void (*tr_peers_batch_func)(tr_torrent_peers* results, int n, void* user_data);
-
 tr_torrent_peers* tr_torrentPeersBatchById(tr_session* session, int const* ids, int n);
-void tr_torrentPeersBatchByIdAsync(tr_session* session, int const* ids, int n, tr_peers_batch_func func, void* user_data);
 void tr_torrentPeersBatchFree(tr_torrent_peers* results, int n);
 
 /***
@@ -1630,13 +1627,8 @@ typedef struct tr_amount_finished
     float* amounts;  /* `count` buckets; points into the same allocation as the results array */
 } tr_amount_finished;
 
-/* Runs on the libtransmission thread. Callee owns `results`: release with a single tr_free(results). */
-typedef void (*tr_amount_finished_batch_func)(tr_amount_finished* results, int n, void* user_data);
-
 /* sizes[i] = number of buckets to compute for ids[i] (see tr_torrentAmountFinished). */
 tr_amount_finished* tr_torrentAmountFinishedBatchById(tr_session* session, int const* ids, int const* sizes, int n);
-void tr_torrentAmountFinishedBatchByIdAsync(tr_session* session, int const* ids, int const* sizes, int n,
-    tr_amount_finished_batch_func func, void* user_data);
 
 void tr_torrentAmountFinished(tr_torrent const* torrent, float* tab, int size);
 
@@ -1998,13 +1990,6 @@ tr_stat const* tr_torrentStat(tr_torrent* torrent);
  *                   Caller repsonsible for freeing the returned array using tr_free().
  */
 tr_stat* tr_torrentStatBatchById(tr_session* session, int const* ids, int n);
-
-typedef void (*tr_stat_batch_func)(tr_stat* stats, int n, void* user_data);
-/**
- * Async version of stat batch by id, with callback called from the event thread.
- * User responsible for freeing tr_stat* stats as before.
- */
-void tr_torrentStatBatchByIdAsync(tr_session* session, int const* ids, int n, tr_stat_batch_func func, void* user_data);
 
 /** Like tr_torrentStat(), but only recalculates the statistics if it's
     been longer than a second since they were last calculated. This can
