@@ -103,6 +103,7 @@ set(${PROJECT_NAME}_SOURCES
     TrackerCell.m
     TrackerNode.m
     TrackerTableView.m
+    TrThread.m
     URLSheetWindowController.m
     WebSeedTableView.m
 )
@@ -174,6 +175,7 @@ set(${PROJECT_NAME}_HEADERS
     TrackerCell.h
     TrackerNode.h
     TrackerTableView.h
+    TrThread.h
     URLSheetWindowController.h
     WebSeedTableView.h
 )

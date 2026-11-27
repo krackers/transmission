@@ -44,6 +44,7 @@
 		4DE5CCCB0981D9BE00BE280E /* Defaults.plist in Resources */ = {isa = PBXBuildFile; fileRef = 4DE5CCCA0981D9BE00BE280E /* Defaults.plist */; };
 		4DF0C5AB0899190500DD8943 /* Controller.m in Sources */ = {isa = PBXBuildFile; fileRef = 4DF0C5A90899190500DD8943 /* Controller.m */; };
 		4DFBC2DF09C0970D00D5C571 /* Torrent.m in Sources */ = {isa = PBXBuildFile; fileRef = 4DFBC2DE09C0970D00D5C571 /* Torrent.m */; };
+		5D9B408CA02668B404AE183C /* TrThread.m in Sources */ = {isa = PBXBuildFile; fileRef = 5AC04FFD9C739B5E6F21786F /* TrThread.m */; };
 		8D11072B0486CEB800E47090 /* InfoPlist.strings in Resources */ = {isa = PBXBuildFile; fileRef = 089C165CFE840E0CC02AAC07 /* InfoPlist.strings */; };
 		8D11072D0486CEB800E47090 /* main.m in Sources */ = {isa = PBXBuildFile; fileRef = 29B97316FDCFA39411CA2CEA /* main.m */; settings = {ATTRIBUTES = (); }; };
 		8D11072F0486CEB800E47090 /* Cocoa.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 1058C7A1FEA54F0111CA2CBB /* Cocoa.framework */; };
@@ -522,6 +523,8 @@
 		4DF0C5AA0899190500DD8943 /* Controller.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = Controller.h; sourceTree = "<group>"; };
 		4DFBC2DD09C0970D00D5C571 /* Torrent.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = Torrent.h; sourceTree = "<group>"; };
 		4DFBC2DE09C0970D00D5C571 /* Torrent.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; path = Torrent.m; sourceTree = "<group>"; };
+		4EB24021BDE69AC8CF1DE87D /* TrThread.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; name = TrThread.h; path = TrThread.h; sourceTree = "<group>"; };
+		5AC04FFD9C739B5E6F21786F /* TrThread.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; name = TrThread.m; path = TrThread.m; sourceTree = "<group>"; };
 		8D1107310486CEB800E47090 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
 		8D1107320486CEB800E47090 /* Transmission.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = Transmission.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		A200B8390A2263BA007BBB1E /* InfoWindowController.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = InfoWindowController.h; sourceTree = "<group>"; };
@@ -1229,6 +1232,8 @@
 				A222EA790E6C32C4009FB003 /* BlocklistScheduler.h */,
 				A222EA7A0E6C32C4009FB003 /* BlocklistScheduler.m */,
 				A2AB883916A399A6008FAD50 /* VDKQueue */,
+				4EB24021BDE69AC8CF1DE87D /* TrThread.h */,
+				5AC04FFD9C739B5E6F21786F /* TrThread.m */,
 			);
 			name = Sources;
 			sourceTree = "<group>";
@@ -2505,6 +2510,7 @@
 				A234EA541453563B000F3E97 /* NSImageAdditions.m in Sources */,
 				A2AB883E16A399A6008FAD50 /* VDKQueue.m in Sources */,
 				A2451E6916ACE4EB00586E0E /* FileRenameSheetController.m in Sources */,
+				5D9B408CA02668B404AE183C /* TrThread.m in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
