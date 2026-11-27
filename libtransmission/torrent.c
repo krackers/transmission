@@ -1572,8 +1572,8 @@ tr_stat* tr_torrentStatBatchById(tr_session* session, int const* ids, int n)
 
     for (int i = 0; i < n; ++i)
     {
-        tr_torrent* tor = tr_torrentFindFromId(session, ids[i]);
-        if (tor != NULL && !tor->isDeleting)
+        tr_torrent* tor = tr_torrentFindLiveFromId(session, ids[i]);
+        if (tor != NULL)
             tr_torrentStatUnlocked(tor, &ret[i]);
         else
             ret[i].id = -1; /* sentinel: removed or being removed */
@@ -1728,8 +1728,8 @@ tr_torrent_peers* tr_torrentPeersBatchById(tr_session* session, int const* ids, 
 
     for (int i = 0; i < n; ++i)
     {
-        tr_torrent* tor = tr_torrentFindFromId(session, ids[i]);
-        if (tor == NULL || tor->isDeleting)
+        tr_torrent* tor = tr_torrentFindLiveFromId(session, ids[i]);
+        if (tor == NULL)
         {
             ret[i].id = -1;
             continue;
@@ -1833,10 +1833,10 @@ tr_amount_finished* tr_torrentAmountFinishedBatchById(tr_session* session, int c
 
     for (int i = 0; i < n; ++i)
     {
-        tr_torrent* tor = tr_torrentFindFromId(session, ids[i]);
+        tr_torrent* tor = tr_torrentFindLiveFromId(session, ids[i]);
 
         /* tr_cpGetAmountDone() only valid if metadata present */
-        if (tor == NULL || tor->isDeleting || sizes[i] <= 0 || !tr_torrentHasMetadata(tor))
+        if (tor == NULL || sizes[i] <= 0 || !tr_torrentHasMetadata(tor))
         {
             ret[i].id = -1;
             continue;
@@ -2156,9 +2156,9 @@ static void onVerifyDoneThreadFunc(void* vdata)
 {
     struct verify_data* const data = vdata;
     tr_sessionLock(data->session);
-    tr_torrent* const tor = tr_torrentFindFromId(data->session, data->torrentId);
+    tr_torrent* const tor = tr_torrentFindLiveFromId(data->session, data->torrentId);
 
-    if (tor == NULL || tor->isDeleting)
+    if (tor == NULL)
     {
         tr_sessionUnlock(data->session);
         tr_free(data);
@@ -2191,8 +2191,8 @@ static void onVerifyDoneThreadFunc(void* vdata)
     {
         /* Callback or another thread may have stopped/removed the torrent. */
         tr_sessionLock(data->session);
-        tr_torrent* const t = tr_torrentFindFromId(data->session, data->torrentId);
-        if (t != NULL && !t->isDeleting && t->startAfterVerify)
+        tr_torrent* const t = tr_torrentFindLiveFromId(data->session, data->torrentId);
+        if (t != NULL && t->startAfterVerify)
         {
             t->startAfterVerify = false;
             torrentStart(t, false);
@@ -2221,9 +2221,9 @@ static void verifyTorrent(void* vdata)
     tr_session* const session = data->session;
 
     tr_sessionLock(session);
-    tr_torrent* const tor = tr_torrentFindFromId(session, data->torrentId);
+    tr_torrent* const tor = tr_torrentFindLiveFromId(session, data->torrentId);
 
-    if (tor == NULL || tor->isDeleting)
+    if (tor == NULL)
     {
         tr_free(data);
         goto unlock;
