@@ -694,10 +694,10 @@ bool tr_verifyRemove(tr_torrent* tor)
         stoppedRunning = true;
         stopCurrent = true;
 
-        while (stopCurrent)
+        while (tor == currentNode.torrent)
         {
             tr_lockUnlock(lock);
-            tr_wait_msec(100);
+            tr_wait_msec(20);
             tr_lockLock(lock);
         }
     }
