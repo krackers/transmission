@@ -211,6 +211,7 @@ static void verifyPostResult(tr_torrent* tor, tr_piece_index_t piece, bool has)
     }
 }
 
+#if TR_VERIFY_EXPLICIT_PREFETCH
 static void verifyAdviseWillNeed(tr_sys_file_t fd, uint64_t offset, uint64_t len)
 {
     /* Linux clamps each WILLNEED to ~max(io_pages, ra_pages); issue in small steps. */
@@ -223,6 +224,7 @@ static void verifyAdviseWillNeed(tr_sys_file_t fd, uint64_t offset, uint64_t len
         len -= n;
     }
 }
+#endif
 
 /**
  * Keep at most `distance` bytes prefetched ahead of `from`. Prefetched offset is written into 
