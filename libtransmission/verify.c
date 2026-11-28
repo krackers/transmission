@@ -96,6 +96,8 @@ static tr_lock* getVerifyLock(void)
     return lock;
 }
 
+#define VERIFY_MAX_FAILED_PIECE_LOGS 10
+
 /* Caller holds the session lock. Safe to call at any time; does nothing if nothing is pending. */
 void tr_verifyApplyPending(tr_torrent* tor)
 {
@@ -126,8 +128,12 @@ void tr_verifyApplyPending(tr_torrent* tor)
         {
             changed = true;
             ++tor->verifyChangedPieces;
-            if (had && !has) {
-                tr_logAddTorInfo(tor, "Torrent piece #%" PRIu32 " failed verification (was complete)", p);
+            if (had) { /* was complete, now fails */
+                uint32_t const n = ++tor->verifyFailedPieces;
+                if (n <= VERIFY_MAX_FAILED_PIECE_LOGS)
+                    tr_logAddTorInfo(tor, "Torrent piece #%" PRIu32 " failed verification (was complete)", p);
+                else if (n == VERIFY_MAX_FAILED_PIECE_LOGS + 1)
+                    tr_logAddTorInfo(tor, "More than %d pieces failed verification. Suppressing logs.", VERIFY_MAX_FAILED_PIECE_LOGS);
             }
         }
 
@@ -638,6 +644,7 @@ void tr_verifyAdd(tr_torrent* tor, tr_verify_done_func callback_func, void* call
     TR_ASSERT(tr_isTorrent(tor));
     TR_ASSERT(tr_sessionIsLocked(tor->session));
     tor->verifyChangedPieces = 0;
+    tor->verifyFailedPieces = 0;
 
     /* Mark every piece as "needs check" before the verify thread sees this torrent.
      * Caller must have called tr_verifyRemove() first, so no results from an
@@ -733,8 +740,9 @@ bool tr_verifyRemove(tr_torrent* tor)
     if (stoppedRunning)
     {
         tr_torrentSetVerifyState(tor, TR_VERIFY_NONE);
-        tr_logAddTorInfo(tor, "Verification interrupted. Status %d (%" PRIu32 " piece(s) changed so far).",
-            tor->verifyChangedPieces != 0, tor->verifyChangedPieces);
+        tr_logAddTorInfo(tor,
+            "Verification interrupted. Status %d (%" PRIu32 " piece(s) changed, %" PRIu32 " previously complete piece(s) failed so far).",
+            tor->verifyChangedPieces != 0, tor->verifyChangedPieces, tor->verifyFailedPieces);
     }
     return stoppedRunning || removedQueued;
 }
