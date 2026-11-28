@@ -2083,7 +2083,8 @@ static void onVerifyDoneThreadFunc(void* vdata)
         if (!data->aborted)
         {
             tr_torrentSetDirty(tor); /* persist the new timeChecked values */
-            tr_logAddTorInfo(tor, "Verification finished. %" PRIu32 " piece(s) changed.", tor->verifyChangedPieces);
+            tr_logAddTorInfo(tor, "Verification finished. %" PRIu32 " piece(s) changed, %" PRIu32 " previously complete piece(s) failed.",
+                tor->verifyChangedPieces, tor->verifyFailedPieces);
             tr_torrentRecheckCompleteness(tor);
         }
     }

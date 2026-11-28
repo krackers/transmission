@@ -262,6 +262,7 @@ struct tr_torrent
 
     /* guarded by the session lock */
     uint32_t verifyChangedPieces;
+    uint32_t verifyFailedPieces;
     uint32_t verifyGeneration;             /* Incremented each time a verify is queued.
                                               Used to ensure that verifyState/completeness
                                               changes are skipped if a newer verify was
