@@ -136,6 +136,7 @@ struct tr_handshake
     handshakeDoneCB doneCB;
     void* doneUserData;
     struct event* timeout_timer;
+    struct event* retry_timer;
 };
 
 /**
@@ -222,6 +223,9 @@ static bool buildHandshakeMessage(tr_handshake* handshake, uint8_t* buf)
 }
 
 static ReadState tr_handshakeDone(tr_handshake* handshake, bool isConnected);
+static bool retryAsPlaintext(tr_handshake* handshake);
+static ReadState canRead(struct tr_peerIo* io, void* arg, size_t* piece);
+static void gotError(tr_peerIo* io, short what, void* vhandshake);
 
 /***
 ****
@@ -319,6 +323,23 @@ static void computeRequestHash(tr_handshake const* handshake, char const* name, 
     tr_cryptoSecretKeySha1(handshake->crypto, name, 4, NULL, 0, hash);
 }
 
+static void retryPlainTextCB(evutil_socket_t foo UNUSED, short bar UNUSED, void* vhandshake)
+{
+    tr_handshake* handshake = vhandshake;
+    tr_peerIo* io = handshake->io;
+
+    if (!retryAsPlaintext(handshake))
+    {
+        tr_handshakeDone(handshake, false);
+        return;
+    }
+
+    /* readYb cleared the callbacks and polling via tr_peerIoClear */
+    tr_peerIoSetIOFuncs(io, canRead, NULL, gotError, handshake);
+    tr_peerIoSetEnabled(io, TR_DOWN, true);
+    tr_peerIoSetEnabled(io, TR_UP, true);
+}
+
 static ReadState readYb(tr_handshake* handshake, struct evbuffer* inbuf)
 {
     bool isEncrypted;
@@ -345,13 +366,22 @@ static ReadState readYb(tr_handshake* handshake, struct evbuffer* inbuf)
 
     dbgmsg(handshake, "got an %s handshake", (isEncrypted ? "encrypted" : "plain"));
 
+    handshake->haveReadAnythingFromPeer = true;
+    // Edge case where peer sends its own handshake before reading ours.
     if (!isEncrypted)
     {
-        setState(handshake, AWAITING_HANDSHAKE);
-        return READ_NOW;
-    }
+        if (handshake->encryptionMode == TR_ENCRYPTION_REQUIRED)
+        {
+            dbgmsg(handshake, "peer answered Ya with a plaintext handshake; aborting");
+            return tr_handshakeDone(handshake, false);
+        }
 
-    handshake->haveReadAnythingFromPeer = true;
+        dbgmsg(handshake, "peer answered Ya with a plaintext handshake; scheduling plaintext retry");
+        tr_peerIoClear(handshake->io); // Ensure nothing else uses the connection before the timer
+        handshake->retry_timer = evtimer_new(handshake->session->event_base, retryPlainTextCB, handshake);
+        tr_timerAddMsec(handshake->retry_timer, 0);
+        return READ_LATER;
+    }
 
     /* compute the secret */
     evbuffer_remove(inbuf, yb, KEY_LEN);
@@ -1104,6 +1134,9 @@ static void tr_handshakeFree(tr_handshake* handshake)
     }
 
     event_free(handshake->timeout_timer);
+    if (handshake->retry_timer != NULL) {
+        event_free(handshake->retry_timer);
+    }
     tr_free(handshake);
 }
 
@@ -1143,6 +1176,26 @@ static bool sendPlainTextHandshake(tr_handshake* handshake)
     setReadState(handshake, AWAITING_HANDSHAKE);
     tr_peerIoWriteBytes(handshake->io, msg, sizeof(msg), false);
     return true;
+}
+
+/* Abandon the current connection and start over with a plaintext handshake on
+ * a fresh TCP connection. Returns false if that isn't allowed or didn't work,
+ * in which case the caller should give up on the peer. */
+static bool retryAsPlaintext(tr_handshake* handshake)
+{
+    if (handshake->encryptionMode == TR_ENCRYPTION_REQUIRED)
+    {
+        return false;
+    }
+
+    if (tr_peerIoReconnect(handshake->io) != 0)
+    {
+        return false;
+    }
+
+    dbgmsg(handshake, "Retrying with plaintext TCP handshake...");
+    tr_peerIoSetEncryption(handshake->io, PEER_ENCRYPTION_NONE);
+    return sendPlainTextHandshake(handshake);
 }
 
 static void gotError(tr_peerIo* io, short what, void* vhandshake)
@@ -1240,15 +1293,8 @@ static void gotError(tr_peerIo* io, short what, void* vhandshake)
         dbgmsg(handshake, "Encrypted TCP handshake failed");
     }
 
-    if (resendPlainHandshake && handshake->encryptionMode != TR_ENCRYPTION_REQUIRED &&
-        tr_peerIoReconnect(handshake->io) == 0)
-    {
-        dbgmsg(handshake, "Retrying with plaintext TCP handshake...");
-        tr_peerIoSetEncryption(io, PEER_ENCRYPTION_NONE);
-        if (sendPlainTextHandshake(handshake))
-        {
-            return;
-        }
+    if (resendPlainHandshake && retryAsPlaintext(handshake)) {
+        return;
     }
     // All attempts failed, give up on this peer...
     dbgmsg(handshake, "Giving up on peer...");
