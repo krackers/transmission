@@ -1214,23 +1214,22 @@ static void gotError(tr_peerIo* io, short what, void* vhandshake)
     // As a tradeoff between maximum peer reachability while minimizing number of reconnects, the order
     // is always the following.
 
-    // With UTP enabled in Transmission preferences:
-    // Outgoing handshake as UTP, encrypted
-    // If fails, retry TCP, encrypted
-    // If fails, retry TCP, plaintext.
-
-    // With UTP disabled in Transmission preferences:
-    // Outgoing handshake as TCP, encrypted
-    // If fails, retry TCP, plaintext.
-
-    // The encryption settings in Transmission only control whether handshake-only encryption
-    // is offered as an option in the encrypted exchange, whether we accept the result of an exchange
-    // with a header-only encrypt peer, and whether we sfallback to plaintext handshake.
-
+    // Outgoing retry order (skipping the uTP step if the connection started on TCP):
+    //   TR_ENCRYPTION_PREFERRED: uTP encrypted -> TCP encrypted -> TCP plaintext
+    //   TR_ENCRYPTION_REQUIRED:  uTP encrypted -> TCP encrypted
+    //   TR_CLEAR_PREFERRED:      uTP plaintext -> TCP plaintext (no encrypted fallback)
+    //
+    // Retries only happen if the attempt fails before the peer responds (while
+    // awaiting Yb, or before reading anything on plaintext uTP); once Yb is
+    // received (e.g. if the peer later rejects crypto_provide), failure is final.
+    //
+    // Encryption settings in Transmission control the starting mode,
+    // whether plaintext fallback is done, and the incoming getCryptoSelect.
+    //
     // (We don't try the UTP/plaintext combination, because such a combination is exceedingly unlikely
     // and even impossible to set in two common clients [transmission/rtorrent]).
     // We do make an effort to retry as encrypted rather than jumping to plaintext because many
-    // clients may have the require-encryption enabled (many users misunderstand what it does, and such
+    // clients have the require-encryption enabled (many users misunderstand what it does, and such
     // users may have checked the box without understanding the details or conseqeuences).
     bool resendPlainHandshake = false;
     dbgmsg(handshake, "libevent got an error what==%d, errno=%d (%s%s)",
