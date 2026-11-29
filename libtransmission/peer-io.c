@@ -527,6 +527,8 @@ static void utp_on_state_change(void* closure, int state)
     {
         if (io->gotError != NULL)
         {
+            /* EOF is not a socket error */
+            errno = 0;
             io->gotError(io, BEV_EVENT_EOF, io->userData);
         }
     }
