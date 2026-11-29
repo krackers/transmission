@@ -834,7 +834,7 @@ static ReadState readCryptoProvide(tr_handshake* handshake, struct evbuffer* inb
         return READ_LATER;
     }
 
-    evbuffer_drain(inbuf, SHA_DIGEST_LENGTH);
+    /* HASH('req1', S) was already consumed by readPadA. */
 
     /* This next piece is HASH('req2', SKEY) xor HASH('req3', S) ...
      * we can get the first half of that (the obufscatedTorrentHash)
