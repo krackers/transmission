@@ -1114,21 +1114,30 @@ static inline void processBuffer(tr_crypto* crypto, struct evbuffer* buffer, siz
     struct evbuffer_ptr pos;
     struct evbuffer_iovec iovec;
 
-    evbuffer_ptr_set(buffer, &pos, offset, EVBUFFER_PTR_SET);
-
-    do
+    if (evbuffer_ptr_set(buffer, &pos, offset, EVBUFFER_PTR_SET) != 0)
     {
-        if (evbuffer_peek(buffer, size, &pos, &iovec, 1) <= 0)
+        return;
+    }
+
+    while (size > 0 && evbuffer_peek(buffer, size, &pos, &iovec, 1) > 0)
+    {
+        /* evbuffer_peek() hands back the rest of the chain, which may run
+         * past the requested range */
+        size_t const n = MIN(iovec.iov_len, size);
+
+        if (n == 0)
         {
             break;
         }
 
-        callback(crypto, iovec.iov_len, iovec.iov_base, iovec.iov_base);
+        callback(crypto, n, iovec.iov_base, iovec.iov_base);
+        size -= n;
 
-        TR_ASSERT(size >= iovec.iov_len);
-        size -= iovec.iov_len;
+        if (evbuffer_ptr_set(buffer, &pos, n, EVBUFFER_PTR_ADD) != 0)
+        {
+            break;
+        }
     }
-    while (evbuffer_ptr_set(buffer, &pos, iovec.iov_len, EVBUFFER_PTR_ADD) == 0);
 
     TR_ASSERT(size == 0);
 }
