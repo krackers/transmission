@@ -224,6 +224,8 @@ static bool buildHandshakeMessage(tr_handshake* handshake, uint8_t* buf)
 
 static ReadState tr_handshakeDone(tr_handshake* handshake, bool isConnected);
 static bool retryAsPlaintext(tr_handshake* handshake);
+static ReadState canRead(struct tr_peerIo* io, void* arg, size_t* piece);
+static void gotError(tr_peerIo* io, short what, void* vhandshake);
 
 /***
 ****
