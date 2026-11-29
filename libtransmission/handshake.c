@@ -1234,7 +1234,7 @@ static void gotError(tr_peerIo* io, short what, void* vhandshake)
     // users may have checked the box without understanding the details or conseqeuences).
     bool resendPlainHandshake = false;
     dbgmsg(handshake, "libevent got an error what==%d, errno=%d (%s%s)",
-           (int)what, errno, tr_strerror(errno), (what & BEV_EVENT_EOF)  ? " eof " : "");
+           (int)what, errcode, tr_strerror(errcode), (what & BEV_EVENT_EOF) ? " eof " : "");
 
 
     if (io->socket.type == TR_PEER_SOCKET_TYPE_UTP && !io->isIncoming && 
