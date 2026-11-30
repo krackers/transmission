@@ -98,7 +98,9 @@ enum
     METADATA_MSG_TYPE_DATA = 1,
     METADATA_MSG_TYPE_REJECT = 2,
     /* Bound on how far a HAVE can grow unknown-length bitfield */
-    MAX_PIECE_COUNT_WITHOUT_METADATA = 1 << 21
+    MAX_PIECE_COUNT_WITHOUT_METADATA = 1 << 21,
+    /* Chosen to corespond to 1TB content at smallest 16KB piece size. */
+    MAX_UNVERIFIED_MSG_LEN = 8 * 1024 * 1024
 };
 
 enum
@@ -1345,14 +1347,16 @@ static int readBtId(tr_peerMsgs* msgs, struct evbuffer* inbuf, size_t inlen)
     msgs->incoming.id = id;
     dbgmsg(msgs, "msgs->incoming.id is now %d; msgs->incoming.length is %zu", id, (size_t)msgs->incoming.length);
 
+    /* validate length before we buffer rest of the message */
+    if (!messageLengthIsCorrect(msgs, id, msgs->incoming.length))
+    {
+        dbgmsg(msgs, "bad packet - BT message #%d with a length of %d", (int)id, (int)msgs->incoming.length);
+        fireError(msgs, EMSGSIZE);
+        return READ_ERR;
+    }
+
     if (id == BT_PIECE)
     {
-        if (!messageLengthIsCorrect(msgs, id, msgs->incoming.length))
-        {
-            dbgmsg(msgs, "bad packet - BT_PIECE with a length of %d", (int)msgs->incoming.length);
-            fireError(msgs, EMSGSIZE);
-            return READ_ERR;
-        }
         msgs->state = AWAITING_BT_PIECE;
         return READ_NOW;
     }
@@ -1460,6 +1464,9 @@ static bool messageLengthIsCorrect(tr_peerMsgs const* msg, uint8_t id, uint32_t 
 
         /* we don't know the piece count yet,
            so we can only guess whether to send true or false */
+        if (len > MAX_UNVERIFIED_MSG_LEN) {
+            return false;
+        }
         if (msg->metadata_size_hint > 0)
         {
             return len <= msg->metadata_size_hint;
@@ -1479,7 +1486,7 @@ static bool messageLengthIsCorrect(tr_peerMsgs const* msg, uint8_t id, uint32_t 
         return len == 3;
 
     case BT_LTEP:
-        return len >= 2;
+        return len >= 2 && len <= MAX_UNVERIFIED_MSG_LEN;
 
     default:
         return false;
