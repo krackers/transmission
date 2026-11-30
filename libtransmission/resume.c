@@ -76,7 +76,7 @@ static int addPeers(tr_torrent* tor, uint8_t const* buf, int buflen)
 
         if (tr_isPex(&pex))
         {
-            tr_peerMgrAddPex(tor, TR_PEER_FROM_RESUME, &pex, -1);
+            tr_peerMgrAddPex(tor, TR_PEER_FROM_RESUME, &pex, UPLOAD_ONLY_UNKNOWN);
             ++numAdded;
         }
     }
