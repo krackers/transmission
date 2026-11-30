@@ -604,7 +604,7 @@ static void onTrackerResponse(tr_torrent* tor, tr_tracker_event const* event, vo
     case TR_TRACKER_PEERS:
         {
             int8_t const seedProbability = event->seedProbability;
-            bool const allAreSeeds = seedProbability == 100;
+            bool const allAreSeeds = seedProbability == 99;
 
             if (allAreSeeds)
             {

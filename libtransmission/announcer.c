@@ -557,7 +557,7 @@ static int8_t getSeedProbability(tr_tier* tier, int seeds, int leechers, int pex
     if (leechers == pex_count && tr_torrentIsPrivate(tier->tor) &&
         tr_torrentIsSeed(tier->tor) && seeds + leechers < NUMWANT)
     {
-        return 0;
+        return 1;
     }
 
     if (seeds >= 0 && leechers >= 0 && seeds + leechers > 0)

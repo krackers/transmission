@@ -2453,8 +2453,11 @@ int tr_peerMgrGetPeers(tr_torrent* tor, tr_pex** setme_pex, uint8_t af, uint8_t 
             walk->port = atom->port;
             walk->flags = atom->flags;
             
-            // Derive the outgoing PEX flag based on the probability
-            if (atom->uploadOnlyProbability >= UPLOAD_ONLY_HINT_YES)
+            // Set outgoing PEX flag to others only on confirmed (partial) seeders
+            // But resume file keeps our own hints too.
+            int8_t const threshold = list_mode == TR_PEERS_CONNECTED ?
+                                        UPLOAD_ONLY_CONFIRMED_YES : UPLOAD_ONLY_HINT_YES;
+            if (atom->uploadOnlyProbability >= threshold)
             {
                 walk->flags |= ADDED_F_UPLOAD_ONLY_FLAG;
             }
