@@ -2072,7 +2072,8 @@ static bool myHandshakeDoneCB(tr_handshake* handshake, tr_peerIo* io, bool readA
     // Note this is done only when it's not "our fault" (i.e. not due to paused torrent).
     if (!ok)
     {
-        struct peer_atom* atom = getExistingAtom(s, addr);
+        /* only a failed outgoing attempt counts as peer unreachable */
+        struct peer_atom* atom = tr_peerIoIsIncoming(io) ? NULL : getExistingAtom(s, addr);
         if (atom != NULL)
         {
             ++atom->numFails;
@@ -2093,8 +2094,6 @@ static bool myHandshakeDoneCB(tr_handshake* handshake, tr_peerIo* io, bool readA
 
     TR_ASSERT(atom != NULL);
 
-    atom->time = tr_time();
-    atom->piece_data_time = 0;
     atom->lastConnectionAt = tr_time();
 
     if (!tr_peerIoIsIncoming(io))
@@ -2128,6 +2127,10 @@ static bool myHandshakeDoneCB(tr_handshake* handshake, tr_peerIo* io, bool readA
         /* we already have this peer */
         goto done;
     }
+
+    /* Reset these peer fields only after ban/limit/duplicate checks */
+    atom->time = tr_time();
+    atom->piece_data_time = 0;
 
     tr_quark client;
     char buf[128];
