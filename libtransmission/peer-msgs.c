@@ -100,7 +100,12 @@ enum
     /* Bound on how far a HAVE can grow unknown-length bitfield */
     MAX_PIECE_COUNT_WITHOUT_METADATA = 1 << 21,
     /* Chosen to corespond to 1TB content at smallest 16KB piece size. */
-    MAX_UNVERIFIED_MSG_LEN = 8 * 1024 * 1024
+    MAX_UNVERIFIED_MSG_LEN = 8 * 1024 * 1024,
+
+    /* sizes on the wire */
+    BT_MSG_ID_SIZE = 1,
+    BT_PIECE_HEADER_SIZE = BT_MSG_ID_SIZE + 4 + 4, /* id + piece index + offset */
+    BT_MAX_PIECE_MSG_LEN = BT_PIECE_HEADER_SIZE + MAX_BLOCK_SIZE
 };
 
 enum
@@ -1480,7 +1485,7 @@ static bool messageLengthIsCorrect(tr_peerMsgs const* msg, uint8_t id, uint32_t 
         return len == 13;
 
     case BT_PIECE:
-        return len > 9 && len <= 16393;
+        return len > BT_PIECE_HEADER_SIZE && len <= BT_MAX_PIECE_MSG_LEN;
 
     case BT_PORT:
         return len == 3;
@@ -1505,14 +1510,14 @@ static int readBtPiece(tr_peerMsgs* msgs, struct evbuffer* inbuf, size_t inlen, 
 
     if (req->length == 0)
     {
-        if (inlen < 8)
+        if (inlen < BT_PIECE_HEADER_SIZE - BT_MSG_ID_SIZE) /*index + offset, since id already read*/
         {
             return READ_LATER;
         }
 
         tr_peerIoReadUint32(msgs->io, inbuf, &req->index);
         tr_peerIoReadUint32(msgs->io, inbuf, &req->offset);
-        req->length = msgs->incoming.length - 9;
+        req->length = msgs->incoming.length - BT_PIECE_HEADER_SIZE;
         dbgmsg(msgs, "got incoming block header %u:%u->%u", req->index, req->offset, req->length);
         return READ_NOW;
     }
