@@ -4162,13 +4162,11 @@ static uint64_t getPeerCandidateScore(tr_torrent const* tor, struct peer_atom co
     case TR_PRI_HIGH:
         i = 0;
         break;
-
-    case TR_PRI_NORMAL:
-        i = 1;
-        break;
-
     case TR_PRI_LOW:
         i = 2;
+        break;
+    default: /* TR_PRI_NORMAL */
+        i = 1;
         break;
     }
 
