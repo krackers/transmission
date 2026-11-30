@@ -2408,7 +2408,7 @@ static void tr_set_compare(void const* va, size_t aCount, void const* vb, size_t
 
 static void sendPex(tr_peerMsgs* msgs)
 {
-    if (msgs->peerSupportsPex && tr_torrentAllowsPex(msgs->torrent))
+    if (msgs->peerSupportsPex && msgs->ut_pex_id != 0 && tr_torrentAllowsPex(msgs->torrent))
     {
         PexDiffs diffs;
         PexDiffs diffs6;
