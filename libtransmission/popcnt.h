@@ -24,10 +24,11 @@
   #define TR_MSVC 1
 #endif
 
-#if defined(__x86_64__) || defined(_M_X64) || defined(_M_AMD64)
-  #define TR_POPCNT_ARCH_X64 1
-#elif defined(__aarch64__) || defined(_M_ARM64)
+#if defined(__aarch64__) || defined(_M_ARM64) || \
+    ((defined(__arm64ec__) || defined(_M_ARM64EC)) && !defined(TR_MSVC))
   #define TR_POPCNT_ARCH_ARM64 1
+#elif defined(__x86_64__) || defined(_M_X64) || defined(_M_AMD64)
+  #define TR_POPCNT_ARCH_X64 1
 #endif
 
 /* tr_gather_tail assumes little-endian */
@@ -35,8 +36,8 @@
   #if __BYTE_ORDER__ != __ORDER_LITTLE_ENDIAN__
     #error "tr_popcount requires a little-endian target"
   #endif
-#elif !(defined(_MSC_VER) || defined(TR_POPCNT_ARCH_X64) || defined(__AARCH64EL__) || \
-        defined(__ARMEL__) || defined(__LITTLE_ENDIAN__))
+#elif !(defined(_MSC_VER) || defined(TR_POPCNT_ARCH_X64) || defined(__i386__) || \
+        defined(__AARCH64EL__) || defined(__ARMEL__) || defined(__LITTLE_ENDIAN__))
   #error "Cannot determine byte order; tr_popcount requires little-endian"
 #endif
 
@@ -50,11 +51,14 @@
  */
 #if defined(TR_POPCNT_ARCH_ARM64)
   /* CNT is part of mandatory Advanced SIMD */
-  #define TR_POPCNT_HW_INTRIN 1
   #if defined(TR_MSVC)
-    #define TR_POPCNT64(x) ((uint64_t)_CountOneBits64(x))
+    #if _MSC_VER >= 1931 /* Only defined after VS 2022 */
+      #define TR_POPCNT64(x) ((uint64_t)_CountOneBits64(x))
+      #define TR_POPCNT_HW_INTRIN 1
+    #endif
   #else
     #define TR_POPCNT64(x) ((uint64_t)__builtin_popcountll(x))
+    #define TR_POPCNT_HW_INTRIN 1
   #endif
 #elif defined(TR_POPCNT_ARCH_X64)
   #if defined(TR_MSVC)
@@ -104,7 +108,13 @@
 
 /* Must come after above block */
 #if !defined(TR_POPCNT_TARGET)
-  #define TR_POPCNT_TARGET
+  #if defined(TR_POPCNT_DISPATCH)
+    /* Ensure that hw loop is not inlined into tr_popcount, which might cause
+       compiler to reorder ahead of CPUID since popcnt is pure operation */
+    #define TR_POPCNT_TARGET TR_NOINLINE
+  #else
+    #define TR_POPCNT_TARGET
+  #endif
 #endif
 
 /* ---------- runtime detection (x64 only) ---------- */
@@ -177,7 +187,7 @@ static TR_FORCE_INLINE uint64_t tr_gather_tail(uint8_t const* p, size_t n)
 
 /* One loop body for both hw and sw; dual accumulators for ILP. */
 #define TR_DEFINE_POPCOUNT_LOOP(name, attr, POP)                        \
-    attr static size_t name(void const* data, size_t size)              \
+    static attr size_t name(void const* data, size_t size)              \
     {                                                                    \
         uint8_t const* ptr = (uint8_t const*)data;                       \
         size_t cnt0 = 0, cnt1 = 0, i = 0;                                \
