@@ -785,6 +785,10 @@ static bool popNextRequest(tr_peerMsgs* msgs, struct peer_request* setme)
 
     tr_removeElementFromArray(msgs->peerAskedFor, 0, sizeof(struct peer_request), msgs->peer.pendingReqsToClient);
     --msgs->peer.pendingReqsToClient;
+    /* prefetched requests are at the head of the queue */
+    if (msgs->prefetchCount > 0) {
+        --msgs->prefetchCount;
+    }
 
     return true;
 }
@@ -1659,6 +1663,9 @@ static int readBtMessage(tr_peerMsgs* msgs, struct evbuffer* inbuf, size_t inlen
 
                 if (req->index == r.index && req->offset == r.offset && req->length == r.length)
                 {
+                    if (i < msgs->prefetchCount) {
+                        --msgs->prefetchCount;
+                    }
                     tr_removeElementFromArray(msgs->peerAskedFor, i, sizeof(struct peer_request),
                         msgs->peer.pendingReqsToClient);
                     --msgs->peer.pendingReqsToClient;
@@ -2124,8 +2131,6 @@ static size_t fillOutputBuffer(tr_peerMsgs* msgs, time_t now)
 
     if (tr_peerIoGetWriteBufferSpace(msgs->io, now) >= msgs->torrent->blockSize && popNextRequest(msgs, &req))
     {
-        --msgs->prefetchCount;
-
         if (requestIsValid(msgs, &req) && tr_torrentPieceIsComplete(msgs->torrent, req.index))
         {
             bool err;
