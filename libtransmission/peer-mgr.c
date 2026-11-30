@@ -4187,11 +4187,12 @@ static uint64_t getPeerCandidateScore(tr_torrent const* tor, struct peer_atom co
     so lower upload-only probability is better. This is the tit-for-tat behavior. */
     if (atom->uploadOnlyProbability == 100)
     {
-        i = 101;
+        i = 101; /* confirmed upload-only: always last */
     }
     else if (atom->uploadOnlyProbability == -1)
     {
-        i = 100;
+        /* no information: rank between "hinted no" and "hinted yes" */
+        i = (UPLOAD_ONLY_HINT_YES + UPLOAD_ONLY_HINT_NO) / 2;
     }
     else
     {
