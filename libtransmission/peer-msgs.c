@@ -377,7 +377,7 @@ static void protocolSendPort(tr_peerMsgs* msgs, uint16_t port)
     struct evbuffer* out = msgs->outMessages;
 
     dbgmsg(msgs, "sending Port %u", port);
-    evbuffer_add_uint32(out, 3);
+    evbuffer_add_uint32(out, sizeof(uint8_t) + sizeof(uint16_t));
     evbuffer_add_uint8(out, BT_PORT);
     evbuffer_add_uint16(out, port);
 }
@@ -1454,12 +1454,12 @@ static bool messageLengthIsCorrect(tr_peerMsgs const* msg, uint8_t id, uint32_t 
     case BT_NOT_INTERESTED:
     case BT_FEXT_HAVE_ALL:
     case BT_FEXT_HAVE_NONE:
-        return len == 1;
+        return len == sizeof(uint8_t); /* id only*/
 
     case BT_HAVE:
     case BT_FEXT_SUGGEST:
     case BT_FEXT_ALLOWED_FAST:
-        return len == 5;
+        return len == sizeof(uint8_t) + sizeof(uint32_t); /* id + piece index */
 
     case BT_BITFIELD:
         if (tr_torrentHasMetadata(msg->torrent))
@@ -1482,16 +1482,16 @@ static bool messageLengthIsCorrect(tr_peerMsgs const* msg, uint8_t id, uint32_t 
     case BT_REQUEST:
     case BT_CANCEL:
     case BT_FEXT_REJECT:
-        return len == 13;
+        return len == sizeof(uint8_t) + 3 * sizeof(uint32_t); /* id + index + offset + length */
 
     case BT_PIECE:
         return len > BT_PIECE_HEADER_SIZE && len <= BT_MAX_PIECE_MSG_LEN;
 
     case BT_PORT:
-        return len == 3;
+        return len == sizeof(uint8_t) + sizeof(uint16_t); /* id + port */;
 
     case BT_LTEP:
-        return len >= 2 && len <= MAX_UNVERIFIED_MSG_LEN;
+        return len >= 2 * sizeof(uint8_t) && len <= MAX_UNVERIFIED_MSG_LEN; /* id + extension id */
 
     default:
         return false;
