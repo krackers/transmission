@@ -218,3 +218,5 @@ static inline bool tr_bitfieldHasNone(tr_bitfield const* b)
        return false, unless the unknown length array is hinted as have_all.
 */
 bool tr_bitfieldHas(tr_bitfield const* b, size_t n);
+
+bool tr_bitfieldIsAllocated(tr_bitfield const* b, size_t n);

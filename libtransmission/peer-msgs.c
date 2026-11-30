@@ -96,7 +96,9 @@ enum
     /* defined in BEP #9 */
     METADATA_MSG_TYPE_REQUEST = 0,
     METADATA_MSG_TYPE_DATA = 1,
-    METADATA_MSG_TYPE_REJECT = 2
+    METADATA_MSG_TYPE_REJECT = 2,
+    /* Bound on how far a HAVE can grow unknown-length bitfield */
+    MAX_PIECE_COUNT_WITHOUT_METADATA = 1 << 21
 };
 
 enum
@@ -1616,10 +1618,19 @@ static int readBtMessage(tr_peerMsgs* msgs, struct evbuffer* inbuf, size_t inlen
         tr_peerIoReadUint32(msgs->io, inbuf, &ui32);
         dbgmsg(msgs, "got Have: %u", ui32);
 
-        if (tr_torrentHasMetadata(msgs->torrent) && ui32 >= msgs->torrent->info.pieceCount)
+        if (tr_torrentHasMetadata(msgs->torrent))
         {
-            fireError(msgs, ERANGE);
-            return READ_ERR;
+           if (ui32 >= msgs->torrent->info.pieceCount)
+           {
+               fireError(msgs, ERANGE);
+               return READ_ERR;
+           }
+        }
+        else if (ui32 >= MAX_PIECE_COUNT_WITHOUT_METADATA && !tr_bitfieldIsAllocated(&msgs->peer.have, ui32))
+        {
+            /* might result in huge allocation, skip the recording (transient until we grab metadata) */
+            dbgmsg(msgs, "not recording Have %u until we have metadata", ui32);
+            break;
         }
 
         /* a peer can send the same HAVE message twice... */

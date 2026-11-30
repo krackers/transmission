@@ -610,3 +610,9 @@ void tr_bitfieldRemRange(tr_bitfield* b, size_t begin, size_t end)
 
     tr_bitfieldDecTrueCount(b, diff);
 }
+
+/* true if bit n lies inside the already-allocated array, so setting it won't grow it */
+bool tr_bitfieldIsAllocated(tr_bitfield const* b, size_t n)
+{
+    return (n >> 3U) < b->alloc_count;
+}
