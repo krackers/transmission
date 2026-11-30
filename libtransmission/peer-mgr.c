@@ -4229,8 +4229,8 @@ static bool isTorrentEligibleForNewPeers(tr_torrent const* tor, uint64_t now_mse
 {
     tr_swarm const* s = tor->swarm;
 
-    /* if the swarm isn't even running... */
-    if (!s->isRunning)
+    /* if the swarm/torrent isn't even running... */
+    if (!s->isRunning || !tor->isRunning)
         return false;
 
     /* if we've already got enough peers in this torrent... */
@@ -4369,6 +4369,8 @@ static void initiateConnection(tr_peerMgr* mgr, tr_swarm* s, struct peer_atom* a
         {
             /* Our side (torrent not running), not the peer's fault: don't mark unreachable. */
             tordbg(s, "handshake not started for %s; torrent not running", tr_atomAddrStr(atom));
+            // Keep times untouched by bailing early
+            return;
         }
     }
 
