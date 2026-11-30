@@ -663,7 +663,7 @@ static void callback(void* ignore UNUSED, int event, unsigned char const* info_h
 
             for (size_t i = 0; i < n; ++i)
             {
-                tr_peerMgrAddPex(tor, TR_PEER_FROM_DHT, pex + i, -1);
+                tr_peerMgrAddPex(tor, TR_PEER_FROM_DHT, pex + i, UPLOAD_ONLY_UNKNOWN);
             }
 
             tr_free(pex);
