@@ -46,7 +46,16 @@ bool tr_peerMsgsIsClientInterested(tr_peerMsgs const* msgs);
 
 bool tr_peerMsgsIsActive(tr_peerMsgs const* msgs, tr_direction direction);
 
-bool tr_peerMsgsGetUploadOnly(tr_peerMsgs const* msgs);
+/* return values of tr_peerMsgsGetUploadOnly():
+   what the peer said in its LTEP handshake (BEP 21) */
+enum
+{
+    LTEP_UPLOAD_ONLY_UNKNOWN = -1, /* no handshake yet, or no upload_only key in it */
+    LTEP_UPLOAD_ONLY_NO = 0 /* known leecher*/,
+    LTEP_UPLOAD_ONLY_YES = 1 /* (partial) seeder */
+};
+
+int8_t tr_peerMsgsGetUploadOnly(tr_peerMsgs const* msgs);
 
 void tr_peerMsgsUpdateActive(tr_peerMsgs* msgs, tr_direction direction);
 

@@ -623,8 +623,8 @@ static bool isAtomBlocklisted(tr_session* session, struct peer_atom* atom)
 static void atomSetUploadOnlyProbability(struct peer_atom* atom, int uploadOnlyProbability)
 {
     TR_ASSERT(atom != NULL);
-    TR_ASSERT(uploadOnlyProbability >= -1);
-    TR_ASSERT(uploadOnlyProbability <= 100);
+    TR_ASSERT(uploadOnlyProbability >= UPLOAD_ONLY_UNKNOWN);
+    TR_ASSERT(uploadOnlyProbability <= UPLOAD_ONLY_CONFIRMED_YES);
 
     atom->uploadOnlyProbability = uploadOnlyProbability;
     // Deliberately do not touch UPLOAD_ONLY_FLAG on atom->flags here
@@ -633,7 +633,7 @@ static void atomSetUploadOnlyProbability(struct peer_atom* atom, int uploadOnlyP
 
 static inline bool atomIsUploadOnly(struct peer_atom const* atom)
 {
-    return atom->uploadOnlyProbability == 100;
+    return atom->uploadOnlyProbability == UPLOAD_ONLY_CONFIRMED_YES;
 }
 
 static void atomSetUploadOnly(tr_swarm const* s, struct peer_atom* atom)
@@ -642,7 +642,7 @@ static void atomSetUploadOnly(tr_swarm const* s, struct peer_atom* atom)
     {
         tordbg(s, "marking peer %s as a seed", tr_atomAddrStr(atom));
 
-        atomSetUploadOnlyProbability(atom, 100);
+        atomSetUploadOnlyProbability(atom, UPLOAD_ONLY_CONFIRMED_YES);
     }
 }
 
@@ -1958,9 +1958,9 @@ static void ensureAtomExists(tr_swarm* s, tr_address const* addr, tr_port const 
      * the single source of truth and the bit is derived on export (tr_peerMgrGetPeers). */
     uint8_t const storedFlags = (uint8_t)(flags & ~ADDED_F_UPLOAD_ONLY_FLAG);
     int8_t prob = uploadOnlyProbability;
-    if (prob == -1 && (flags & ADDED_F_UPLOAD_ONLY_FLAG) != 0)
+    if (prob == UPLOAD_ONLY_UNKNOWN && (flags & ADDED_F_UPLOAD_ONLY_FLAG) != 0)
     {
-        prob = UPLOAD_ONLY_HINT_YES; /* e.g. resume file, which passes -1 */
+        prob = UPLOAD_ONLY_HINT_YES; /* e.g. resume file, which passes UPLOAD_ONLY_UNKNOWN */
     }
 
     struct peer_atom* a = getExistingAtom(s, addr);
@@ -1991,7 +1991,7 @@ static void ensureAtomExists(tr_swarm* s, tr_address const* addr, tr_port const 
 
         // WLOG just take the first probability that's given to us.
         // This is treated as unauthoritative for Pex anyway.
-        if (a->uploadOnlyProbability == -1)
+        if (a->uploadOnlyProbability == UPLOAD_ONLY_UNKNOWN)
         {
             atomSetUploadOnlyProbability(a, prob);
         }
@@ -2089,7 +2089,7 @@ static bool myHandshakeDoneCB(tr_handshake* handshake, tr_peerIo* io, bool readA
     /* We have a valid connection and a running swarm */
     struct peer_atom* atom;
 
-    ensureAtomExists(s, addr, port, 0, -1, TR_PEER_FROM_INCOMING);
+    ensureAtomExists(s, addr, port, 0, UPLOAD_ONLY_UNKNOWN, TR_PEER_FROM_INCOMING);
     atom = getExistingAtom(s, addr);
 
     TR_ASSERT(atom != NULL);
@@ -2617,18 +2617,18 @@ void tr_peerUpdateProgress(tr_torrent* tor, tr_peer* peer)
         // Sync the atom's upload-only status against ground truth.
         // Having all pieces or explicitly signalling uploadOnly in the handshake
         // implies that the peer will not download from us.
-        if (peer->progress >= 1.0 || tr_peerMsgsGetUploadOnly(PEER_MSGS(peer)) == 1) {
+        if (peer->progress >= 1.0 || tr_peerMsgsGetUploadOnly(PEER_MSGS(peer)) == LTEP_UPLOAD_ONLY_YES) {
             atomSetUploadOnly(tor->swarm, peer->atom);
-        } else if (tr_peerMsgsGetUploadOnly(PEER_MSGS(peer)) == 0) {
+        } else if (tr_peerMsgsGetUploadOnly(PEER_MSGS(peer)) == LTEP_UPLOAD_ONLY_NO) {
             // If they marked as a leecher in LTEP,
             // update the initial heuristic guess.
-            atomSetUploadOnlyProbability(peer->atom, 0);
+            atomSetUploadOnlyProbability(peer->atom, UPLOAD_ONLY_CONFIRMED_NO);
         } else {
             // Peer didn't signal seeder status via ltep.
             // We only know we're connected to either a leecher
             // or a partial seeder. WLOG just assume a low percentage
             // of being upload only.
-            atomSetUploadOnlyProbability(peer->atom, 5);
+            atomSetUploadOnlyProbability(peer->atom, UPLOAD_ONLY_PROBABLY_NO);
         }
     }
 }
@@ -4186,11 +4186,11 @@ static uint64_t getPeerCandidateScore(tr_torrent const* tor, struct peer_atom co
 
     /* prefer peers that we might have a chance of uploading to...
     so lower upload-only probability is better. This is the tit-for-tat behavior. */
-    if (atom->uploadOnlyProbability == 100)
+    if (atom->uploadOnlyProbability == UPLOAD_ONLY_CONFIRMED_YES)
     {
         i = 101; /* confirmed upload-only: always last */
     }
-    else if (atom->uploadOnlyProbability == -1)
+    else if (atom->uploadOnlyProbability == UPLOAD_ONLY_UNKNOWN)
     {
         /* no information: rank between "hinted no" and "hinted yes" */
         i = (UPLOAD_ONLY_HINT_YES + UPLOAD_ONLY_HINT_NO) / 2;

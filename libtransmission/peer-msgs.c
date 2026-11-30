@@ -191,7 +191,7 @@ struct tr_peerMsgs
     bool clientSentLtepHandshake : 1;
     bool peerSentLtepHandshake : 1;
 
-    int8_t is_upload_only; // -1 if unknown, 0 if known leecher, 1 if (partial) seeder.
+    int8_t is_upload_only; // LTEP_UPLOAD_ONLY_*: from peers ltep handshake
     /*bool haveFastSet;*/
 
     int desiredRequestCount;
@@ -984,7 +984,7 @@ static void parseLtepHandshake(tr_peerMsgs* msgs, uint32_t len, struct evbuffer*
     uint8_t const* addr;
     size_t addr_len;
     tr_pex pex;
-    int8_t uploadOnlyProbability = -1;
+    int8_t uploadOnlyProbability = UPLOAD_ONLY_UNKNOWN;
 
     memset(&pex, 0, sizeof(tr_pex));
 
@@ -1066,8 +1066,8 @@ static void parseLtepHandshake(tr_peerMsgs* msgs, uint32_t len, struct evbuffer*
     /* look for upload_only (BEP 21) */
     if (tr_variantDictFindInt(&val, TR_KEY_upload_only, &i))
     {
-        msgs->is_upload_only = (i != 0);
-        uploadOnlyProbability = i == 0 ? 0 : 100;
+        msgs->is_upload_only = i != 0 ? LTEP_UPLOAD_ONLY_YES : LTEP_UPLOAD_ONLY_NO;
+        uploadOnlyProbability = i != 0 ? UPLOAD_ONLY_CONFIRMED_YES : UPLOAD_ONLY_CONFIRMED_NO;
         /* Sync the atom now, in case bitfield arrived before the handshake*/
         tr_peerUpdateProgress(msgs->torrent, &msgs->peer);
     }
@@ -1219,7 +1219,7 @@ static void parseUtPex(tr_peerMsgs* msgs, uint32_t msglen, struct evbuffer* inbu
 
         for (size_t i = 0; i < n; ++i)
         {
-            int uploadOnlyProbability = -1;
+            int uploadOnlyProbability = UPLOAD_ONLY_UNKNOWN;
 
             // Treat PEX as unauthoritative, so don't immediately set probability as 100
             // If bit not set, assume a low probability
@@ -1254,7 +1254,7 @@ static void parseUtPex(tr_peerMsgs* msgs, uint32_t msglen, struct evbuffer* inbu
 
         for (size_t i = 0; i < n; ++i)
         {
-            int uploadOnlyProbability = -1;
+            int uploadOnlyProbability = UPLOAD_ONLY_UNKNOWN;
 
             if (i < added_f_len)
             {
@@ -2773,7 +2773,7 @@ tr_peerMsgs* tr_peerMsgsNew(struct tr_torrent* torrent, struct tr_peerIo* io, tr
     m->peer.funcs = &my_funcs;
 
     m->magic_number = MAGIC_NUMBER;
-    m->is_upload_only = -1;
+    m->is_upload_only = LTEP_UPLOAD_ONLY_UNKNOWN;
     m->client_is_choked = true;
     m->peer_is_choked = true;
     m->client_is_interested = false;

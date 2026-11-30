@@ -50,10 +50,19 @@ enum
 
 enum
 {
+    /* we know nothing about this peer */
+    UPLOAD_ONLY_UNKNOWN = -1,
+    /* the peer told us itself that it wants to download */
+    UPLOAD_ONLY_CONFIRMED_NO = 0,
+    /* connected, but doesn't have every piece.
+       Could still be partial seed, so this is a guess */
+    UPLOAD_ONLY_PROBABLY_NO = 5,
     /* non-authoritative priors: a third party (PEX, resume file) told us,
        but the peer itself hasn't */
+    UPLOAD_ONLY_HINT_NO = 20,
     UPLOAD_ONLY_HINT_YES = 80,
-    UPLOAD_ONLY_HINT_NO = 20
+    /* the peer told us itself, or it has every piece. treated as factual */
+    UPLOAD_ONLY_CONFIRMED_YES = 100
 };
 
 typedef struct tr_pex
@@ -104,9 +113,9 @@ tr_pex* tr_peerMgrCompact6ToPex(void const* compact, size_t compactLen, uint8_t 
     size_t* pexCount);
 
 /**
- * @param seedProbability [0..100] for likelihood that the peer is a seed; -1 for unknown
+ * @param uploadOnlyProbability [0..100] for likelihood that the peer is upload only; -1 for unknown
  */
-void tr_peerMgrAddPex(tr_torrent* tor, uint8_t from, tr_pex const* pex, int8_t seedProbability);
+void tr_peerMgrAddPex(tr_torrent* tor, uint8_t from, tr_pex const* pex, int8_t uploadOnlyProbability);
 
 enum
 {
