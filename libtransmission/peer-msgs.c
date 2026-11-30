@@ -978,9 +978,16 @@ static void parseLtepHandshake(tr_peerMsgs* msgs, uint32_t len, struct evbuffer*
     tr_peerIoReadBytes(msgs->io, inbuf, tmp, len);
     msgs->peerSentLtepHandshake = true;
 
-    if (tr_variantFromBenc(&val, tmp, len) != 0 || !tr_variantIsDict(&val))
+    if (tr_variantFromBenc(&val, tmp, len) != 0)
+    {
+        dbgmsg(msgs, "GET  extended-handshake, couldn't parse");
+        tr_free(tmp);
+        return;
+    }
+    if (!tr_variantIsDict(&val))
     {
         dbgmsg(msgs, "GET  extended-handshake, couldn't get dictionary");
+        tr_variantFree(&val);
         tr_free(tmp);
         return;
     }
