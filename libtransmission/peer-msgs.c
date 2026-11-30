@@ -1328,6 +1328,7 @@ static int readBtLength(tr_peerMsgs* msgs, struct evbuffer* inbuf, size_t inlen)
 }
 
 static int readBtMessage(tr_peerMsgs*, struct evbuffer*, size_t);
+static bool messageLengthIsCorrect(tr_peerMsgs const* msg, uint8_t id, uint32_t len);
 
 static int readBtId(tr_peerMsgs* msgs, struct evbuffer* inbuf, size_t inlen)
 {
@@ -1344,6 +1345,12 @@ static int readBtId(tr_peerMsgs* msgs, struct evbuffer* inbuf, size_t inlen)
 
     if (id == BT_PIECE)
     {
+        if (!messageLengthIsCorrect(msgs, id, msgs->incoming.length))
+        {
+            dbgmsg(msgs, "bad packet - BT_PIECE with a length of %d", (int)msgs->incoming.length);
+            fireError(msgs, EMSGSIZE);
+            return READ_ERR;
+        }
         msgs->state = AWAITING_BT_PIECE;
         return READ_NOW;
     }
