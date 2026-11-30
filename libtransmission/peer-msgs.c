@@ -1958,7 +1958,7 @@ static void updateDesiredRequestCount(tr_peerMsgs* msgs)
 
         /* use this desired rate to figure out how
          * many requests we should send to this peer */
-        estimatedBlocksInPeriod = (rate_Bps * seconds) / torrent->blockSize;
+        estimatedBlocksInPeriod = (int)(((uint64_t)rate_Bps * seconds) / torrent->blockSize);
         msgs->desiredRequestCount = MAX(floor, estimatedBlocksInPeriod);
 
         /* honor the peer's maximum request count, if specified */
