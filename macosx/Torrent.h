@@ -95,7 +95,6 @@ typedef enum {
 // Updates one or more torrents by refreshing their libtransmission stats.
 // Prefer using this batch method when updating many torrents at once.
 + (void) updateTorrents: (NSArray *) torrents;
-+ (void) updateTorrentsAsync: (NSArray *) torrents completion: (void (^)(BOOL)) completion;
 - (void) update;
 - (void) refreshMetaInfo;
 
@@ -268,7 +267,6 @@ typedef enum {
 - (NSString *) trackerSortKey;
 
 - (NSData *) piecesBarAmounts;
-+ (void) updatePiecesBarForTorrents: (NSArray *) torrents completion: (void (^)(void)) completion;
 - (void) clearPiecesBarAmounts;
 
 @end

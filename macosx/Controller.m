@@ -1818,82 +1818,101 @@ const NSString* kTemplateIcons[] = {
 
 - (void) updateUI
 {
+    [self requestRefresh: TRRefreshStats | TRRefreshPiecesBar];
+}
+
+- (void) requestRefresh: (TRRefreshParts) parts
+{
     if (fQuitting)
         return;
-    if (fStatsRefreshInFlight)
+
+    fRefreshPending |= parts;
+    // if a request is running, its finish block will pick up whatever is pending
+    if (!fRefreshInFlight)
+        [self startRefresh];
+}
+
+- (void) startRefresh
+{
+    NSAssert(!fRefreshInFlight, @"startRefresh called while a refresh is in flight");
+
+    TRRefreshParts parts = fRefreshPending;
+    fRefreshPending = 0;
+
+    if (![self piecesBarWanted])
     {
-        fStatsRefreshPending = YES;
+        parts &= ~TRRefreshPiecesBar;
+        // Force a fetch once it's needed again
+        fPiecesBarCoveredTorrents = nil;
+    }
+    if (parts == 0)
         return;
-    }
 
-    fStatsRefreshInFlight = YES;
-    fStatsRefreshPending = NO;
+    NSMutableArray * requests = [NSMutableArray arrayWithCapacity: 2];
 
-    // Set by the stats apply; the work that depends on it runs below, after the pieces data is applied too
+    // Set by the stats apply; the work that depends on it runs in finish, after the pieces data is applied too
     __block BOOL filterInputsChanged = NO;
-    TRLibRequest * stats = [Torrent statsRequestForTorrents: fTorrents completion: ^(BOOL changed) {
-        filterInputsChanged = changed;
-    }];
-
-    // Fetch pieces for the rows visible right now in the same trip. Rows that sorting/filtering
-    // brings into view get a follow-up request below.
-    NSArray * piecesTorrents = nil;
-    TRLibRequest * pieces = nil;
-    if (stats && [fDefaults boolForKey: @"PiecesBar"] && !fPiecesBarRequestInFlight)
+    if (parts & TRRefreshStats)
     {
-        piecesTorrents = [self torrentsNeedingPiecesBar];
-        pieces = [Torrent piecesBarRequestForTorrents: piecesTorrents];
-        if (pieces)
-        {
-            fPiecesBarRequestInFlight = YES;
-            fPiecesBarRequestPending = NO;
-            // this fetch covers any update already scheduled
-            [NSObject cancelPreviousPerformRequestsWithTarget: self selector: @selector(requestPiecesBarUpdate) object: nil];
-        }
-        else
-            piecesTorrents = nil;
+        TRLibRequest * stats = [Torrent statsRequestForTorrents: fTorrents completion: ^(BOOL changed) {
+            filterInputsChanged = changed;
+        }];
+        if (stats)
+            [requests addObject: stats];
     }
+
+    if (parts & TRRefreshPiecesBar)
+    {
+        NSArray * piecesTorrents = [self torrentsNeedingPiecesBar];
+        // Counts as covered from now on, including while the data is still in flight
+        fPiecesBarCoveredTorrents = [NSSet setWithArray: piecesTorrents];
+        TRLibRequest * pieces = [Torrent piecesBarRequestForTorrents: piecesTorrents];
+        if (pieces)
+            [requests addObject: pieces];
+    }
+
+    // Pieces-only with nothing to fetch (e.g. every visible row is a magnet): nothing to do
+    if ([requests count] == 0 && !(parts & TRRefreshStats))
+        return;
 
     void (^finish)(void) = ^{
-        fStatsRefreshInFlight = NO;
-        if (pieces)
-            fPiecesBarRequestInFlight = NO;
         if (fQuitting)
-            return;
-
-        // stats and pieces data are both applied by now, so this is the only redraw this tick
-        [self redisplayUI];
-        if (filterInputsChanged)
-            [self updateForStateChange];
-
-        // After the sorting and filtering, so visible set reflects reordering.
-        // Only request again if the fetch above didn't cover the new visible rows,
-        // or if a scroll asked for an update while it was in flight.
-        BOOL needsPiecesFollowUp = YES;
-        if (pieces && !fPiecesBarRequestPending)
         {
-            NSSet * fetched = [NSSet setWithArray: piecesTorrents];
-            NSSet * visibleNow = [NSSet setWithArray: [self torrentsNeedingPiecesBar]];
-            needsPiecesFollowUp = ![visibleNow isSubsetOfSet: fetched];
+            fRefreshInFlight = NO;
+            return;
         }
-        if (needsPiecesFollowUp)
-            [self setNeedsPiecesBarUpdate];
 
-        // Ensure that a call made while waiting
-        // for a callback immediately triggers another update
-        if (fStatsRefreshPending)
-            [self updateUI];
+        // Still marked in flight, so anything below that asks for a refresh
+        // (e.g. applyFilter -> setNeedsPiecesBarUpdate) just sets pending bit
+        if (parts & TRRefreshStats)
+        {
+            [self redisplayUI];
+            if (filterInputsChanged)
+                [self updateForStateChange];
+
+            // After the sorting and filtering, so visible set reflects reordering
+            [self setNeedsPiecesBarUpdate];
+        }
+        if (parts & TRRefreshPiecesBar) {
+            [fTableView setNeedsDisplayInRect: [fTableView visibleRect]];
+        }
+
+        fRefreshInFlight = NO;
+        // Anything requested meanwhile (a tick, a scroll, newly visible rows) requires new request
+        if (fRefreshPending)
+            [self startRefresh];
     };
 
-    if (!stats) // no torrents, finish on a later main-queue turn
+    fRefreshInFlight = YES;
+
+    if ([requests count] == 0) // stats with no torrents: finish on a later main-queue turn
     {
         dispatch_async(dispatch_get_main_queue(), finish);
         return;
     }
 
-    TRRunRequestsOnLibThread(fLib, pieces ? @[ stats, pieces ] : @[ stats ], finish);
+    TRRunRequestsOnLibThread(fLib, requests, finish);
 }
-
 
 - (void) redisplayUI
 {
@@ -3327,7 +3346,7 @@ const NSString* kTemplateIcons[] = {
     [fTableView togglePiecesBar];
 
     if (enable)
-        [self requestPiecesBarUpdate];
+        [self setNeedsPiecesBarUpdate];
     else
     {
         // the hide animation (TOGGLE_PROGRESS_SECONDS in TorrentTableView.m) keeps drawing from the cache,
@@ -3358,55 +3377,29 @@ const NSString* kTemplateIcons[] = {
     return torrents;
 }
 
+- (BOOL) piecesBarWanted
+{
+    return [fDefaults boolForKey: @"PiecesBar"] && ![NSApp isHidden] && [fWindow isVisible];
+}
+
 - (void) setNeedsPiecesBarUpdate
 {
-    [self schedulePiecesBarUpdateAfterDelay: 0.0];
+    if (![self piecesBarWanted])
+        return;
+
+    NSSet * visible = [NSSet setWithArray: [self torrentsNeedingPiecesBar]];
+    if (fPiecesBarCoveredTorrents && [visible isSubsetOfSet: fPiecesBarCoveredTorrents])
+        return;
+
+    [self requestRefresh: TRRefreshPiecesBar];
 }
 
 - (void) schedulePiecesBarUpdateAfterDelay: (NSTimeInterval) delay
 {
-    if (![fDefaults boolForKey: @"PiecesBar"])
-        return;
-    [NSObject cancelPreviousPerformRequestsWithTarget: self selector: @selector(requestPiecesBarUpdate) object: nil];
-    [self performSelector: @selector(requestPiecesBarUpdate) withObject: nil afterDelay: delay
+    [NSObject cancelPreviousPerformRequestsWithTarget: self selector: @selector(setNeedsPiecesBarUpdate) object: nil];
+    [self performSelector: @selector(setNeedsPiecesBarUpdate) withObject: nil afterDelay: delay
                   inModes: @[NSRunLoopCommonModes]];
 }
-
-- (void) piecesBarRequestFinished
-{
-    fPiecesBarRequestInFlight = NO;
-    if (fQuitting)
-        return;
-    // trigger redraw
-    [fTableView setNeedsDisplayInRect: [fTableView visibleRect]];
-    // Ensure that a call made while waiting for the callback
-    // immediately triggers another update
-    if (fPiecesBarRequestPending)
-        [self requestPiecesBarUpdate];
-}
-
-- (void) requestPiecesBarUpdate
-{
-    if (fQuitting)
-        return;
-
-    if (fPiecesBarRequestInFlight)
-    {
-        fPiecesBarRequestPending = YES;
-        return;
-    }
-
-    NSArray * visible = [self torrentsNeedingPiecesBar];
-    if ([visible count] == 0)
-        return;
-
-    fPiecesBarRequestInFlight = YES;
-    fPiecesBarRequestPending = NO;
-    [Torrent updatePiecesBarForTorrents: visible completion: ^{
-        [self piecesBarRequestFinished];
-    }];
-}
-
 
 - (void) toggleAvailabilityBar: (id) sender
 {

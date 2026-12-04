@@ -475,16 +475,6 @@ bool trashDataFile(const char * filename, tr_error ** error)
     }];
 }
 
-+ (void) updateTorrentsAsync: (NSArray *) torrents completion: (void (^)(BOOL filterInputsChanged)) completion
-{
-    TRLibRequest * r = [self statsRequestForTorrents: torrents completion: completion];
-    if (!r)
-    {
-        dispatch_async(dispatch_get_main_queue(), ^{ completion(NO); });
-        return;
-    }
-    TRRunRequestsOnLibThread(((Torrent *)torrents[0])->fSession, @[ r ], nil);
-}
 
 - (void) startTransferIgnoringQueue: (BOOL) ignoreQueue
 {
@@ -2343,18 +2333,6 @@ bool trashDataFile(const char * filename, tr_error ** error)
                                                         length: results[i].count * sizeof(float)];
         }
     }];
-}
-
-+ (void) updatePiecesBarForTorrents: (NSArray *) torrents completion: (void (^)(void)) completion
-{
-    TRLibRequest * r = [self piecesBarRequestForTorrents: torrents];
-    if (!r)
-    {
-        if (completion)
-            dispatch_async(dispatch_get_main_queue(), completion);
-        return;
-    }
-    TRRunRequestsOnLibThread(((Torrent *)[torrents firstObject])->fSession, @[ r ], completion);
 }
 
 - (void) withHandleOnLibThread: (id (^)(tr_torrent * tor)) work

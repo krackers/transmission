@@ -49,6 +49,12 @@ typedef enum
     ADD_CREATED
 } addType;
 
+typedef NS_OPTIONS(NSUInteger, TRRefreshParts)
+{
+    TRRefreshStats     = 1 << 0,
+    TRRefreshPiecesBar = 1 << 1,
+};
+
 @interface Controller : NSObject <NSURLDownloadDelegate, NSUserNotificationCenterDelegate, NSPopoverDelegate, NSSharingServiceDelegate, NSSharingServicePickerDelegate, NSSoundDelegate, NSToolbarDelegate, NSWindowDelegate, QLPreviewPanelDataSource, QLPreviewPanelDelegate, VDKQueueDelegate>
 {
     tr_session                      * fLib;
@@ -109,10 +115,9 @@ typedef enum
 
     BOOL                            fGlobalPopoverShown;
     BOOL                            fSoundPlaying;
-    BOOL                            fStatsRefreshInFlight;
-    BOOL                            fStatsRefreshPending;
-    BOOL                            fPiecesBarRequestInFlight;
-    BOOL                            fPiecesBarRequestPending;
+    BOOL                            fRefreshInFlight;
+    TRRefreshParts                  fRefreshPending;
+    NSSet                           * fPiecesBarCoveredTorrents;
 }
 
 - (void) openFiles: (NSArray *) filenames addType: (addType) type forcePath: (NSString *) path;
