@@ -63,6 +63,139 @@
 ****
 ***/
 
+/**
+*  Lock-free file lookups for client code.
+*  Results may be stale if a move/rename happens at the same time.
+**/
+
+struct files_snapshot
+{
+    char* download_dir;
+    char* incomplete_dir;
+    tr_file_index_t n;
+    char** names;
+    uint64_t* lengths;
+    bool* dnd;
+};
+
+
+static char* build_partial_name(char const* name)
+{
+    return tr_strdup_printf("%s.part", name);
+}
+
+char* tr_torrentBuildPartial(tr_torrent const* tor, tr_file_index_t fileNum)
+{
+    return build_partial_name(tor->info.files[fileNum].name);
+}
+
+static void find_file_in_dir(char const* name, char const* search_dir, char const** base, char const** subpath,
+    tr_sys_path_info* file_info)
+{
+    char* filename = tr_buildPath(search_dir, name, NULL);
+
+    if (tr_sys_path_get_info(filename, 0, file_info, NULL))
+    {
+        *base = search_dir;
+        *subpath = name;
+    }
+
+    tr_free(filename);
+}
+
+
+/* Pure path search: doesn't touch any tr_torrent, so it needs no lock.
+ * On success, *base points at download_dir or incomplete_dir, and *subpath at name or part. */
+static bool find_file(char const* name, char const* part,
+                      char const* download_dir, char const* incomplete_dir,
+                      char const** base, char const** subpath, tr_sys_path_info* file_info)
+{
+    char const* const candidates[][2] = {
+        { name, download_dir },   /* complete file in the download dir */
+        { name, incomplete_dir }, /* complete file in the incomplete dir */
+        { part, incomplete_dir }, /* .part file in the incomplete dir */
+        { part, download_dir },   /* .part file in the download dir */
+    };
+
+    *base = NULL;
+    *subpath = NULL;
+
+    for (size_t i = 0; i < TR_N_ELEMENTS(candidates) && *base == NULL; ++i)
+    {
+        if (candidates[i][1] != NULL)
+        {
+            find_file_in_dir(candidates[i][0], candidates[i][1], base, subpath, file_info);
+        }
+    }
+
+    return *base != NULL;
+}
+
+
+/* Copies files [first, first+count) clamped to fileCount. */
+static void snapshot_files(tr_torrent const* tor, tr_file_index_t first, tr_file_index_t count, struct files_snapshot* s)
+{
+    memset(s, 0, sizeof(*s));
+
+    tr_sessionLock(tor->session);
+
+    tr_file_index_t const file_count = tor->info.fileCount;
+    if (first < file_count)
+    {
+        s->n = MIN(count, file_count - first);
+        s->download_dir = tr_strdup(tor->downloadDir);
+        s->incomplete_dir = tr_strdup(tor->incompleteDir);
+        s->names = tr_new(char*, s->n);
+        s->lengths = tr_new(uint64_t, s->n);
+        s->dnd = tr_new(bool, s->n);
+
+        for (tr_file_index_t i = 0; i < s->n; ++i)
+        {
+            tr_file const* f = &tor->info.files[first + i];
+            s->names[i] = tr_strdup(f->name);
+            s->lengths[i] = f->length;
+            s->dnd[i] = f->dnd;
+        }
+    }
+
+    tr_sessionUnlock(tor->session);
+}
+
+static void free_files_snapshot(struct files_snapshot* s)
+{
+    for (tr_file_index_t i = 0; i < s->n; ++i)
+    {
+        tr_free(s->names[i]);
+    }
+
+    tr_free(s->names);
+    tr_free(s->lengths);
+    tr_free(s->dnd);
+    tr_free(s->download_dir);
+    tr_free(s->incomplete_dir);
+}
+
+/* No lock required. Returns a newly allocated path or NULL; fills *info on success. */
+static char* find_snapshot_file(struct files_snapshot const* s, tr_file_index_t i, tr_sys_path_info* info)
+{
+    char* const part = build_partial_name(s->names[i]);
+    char const* base;
+    char const* sub;
+    char* ret = NULL;
+
+    if (find_file(s->names[i], part, s->download_dir, s->incomplete_dir, &base, &sub, info))
+    {
+        ret = tr_buildPath(base, sub, NULL); /* sub may point into part: build before freeing it */
+    }
+
+    tr_free(part);
+    return ret;
+}
+
+
+/***/
+
+
 char const* tr_torrentName(tr_torrent const* tor)
 {
     return tor != NULL ? tor->info.name : "";
@@ -3684,46 +3817,6 @@ void tr_torrentGotBlock(tr_torrent* tor, tr_block_index_t block)
 ****
 ***/
 
-static void find_file_in_dir(char const* name, char const* search_dir, char const** base, char const** subpath,
-    tr_sys_path_info* file_info)
-{
-    char* filename = tr_buildPath(search_dir, name, NULL);
-
-    if (tr_sys_path_get_info(filename, 0, file_info, NULL))
-    {
-        *base = search_dir;
-        *subpath = name;
-    }
-
-    tr_free(filename);
-}
-
-/* Pure path search: doesn't touch any tr_torrent, so it needs no lock.
- * On success, *base points at download_dir or incomplete_dir, and *subpath at name or part. */
-static bool find_file(char const* name, char const* part,
-                      char const* download_dir, char const* incomplete_dir,
-                      char const** base, char const** subpath, tr_sys_path_info* file_info)
-{
-    char const* const candidates[][2] = {
-        { name, download_dir },   /* complete file in the download dir */
-        { name, incomplete_dir }, /* complete file in the incomplete dir */
-        { part, incomplete_dir }, /* .part file in the incomplete dir */
-        { part, download_dir },   /* .part file in the download dir */
-    };
-
-    *base = NULL;
-    *subpath = NULL;
-
-    for (size_t i = 0; i < TR_N_ELEMENTS(candidates) && *base == NULL; ++i)
-    {
-        if (candidates[i][1] != NULL)
-        {
-            find_file_in_dir(candidates[i][0], candidates[i][1], base, subpath, file_info);
-        }
-    }
-
-    return *base != NULL;
-}
 
 /*
  Caller must either hold session lock or be the verify thread.
@@ -3775,82 +3868,6 @@ char* tr_torrentFindFileUnlocked(tr_torrent const* tor, tr_file_index_t fileNum)
     return ret;
 }
 
-/**
-*  Lock-free file lookups for client code.
-*  Results may be stale if a move/rename happens at the same time.
-**/
-
-struct files_snapshot
-{
-    char* download_dir;
-    char* incomplete_dir;
-    tr_file_index_t n;
-    char** names;
-    uint64_t* lengths;
-    bool* dnd;
-};
-
-/* Copies files [first, first+count) clamped to fileCount. */
-static void snapshot_files(tr_torrent const* tor, tr_file_index_t first, tr_file_index_t count, struct files_snapshot* s)
-{
-    memset(s, 0, sizeof(*s));
-
-    tr_sessionLock(tor->session);
-
-    tr_file_index_t const file_count = tor->info.fileCount;
-    if (first < file_count)
-    {
-        s->n = MIN(count, file_count - first);
-        s->download_dir = tr_strdup(tor->downloadDir);
-        s->incomplete_dir = tr_strdup(tor->incompleteDir);
-        s->names = tr_new(char*, s->n);
-        s->lengths = tr_new(uint64_t, s->n);
-        s->dnd = tr_new(bool, s->n);
-
-        for (tr_file_index_t i = 0; i < s->n; ++i)
-        {
-            tr_file const* f = &tor->info.files[first + i];
-            s->names[i] = tr_strdup(f->name);
-            s->lengths[i] = f->length;
-            s->dnd[i] = f->dnd;
-        }
-    }
-
-    tr_sessionUnlock(tor->session);
-}
-
-static void free_files_snapshot(struct files_snapshot* s)
-{
-    for (tr_file_index_t i = 0; i < s->n; ++i)
-    {
-        tr_free(s->names[i]);
-    }
-
-    tr_free(s->names);
-    tr_free(s->lengths);
-    tr_free(s->dnd);
-    tr_free(s->download_dir);
-    tr_free(s->incomplete_dir);
-}
-
-/* No lock required. Returns a newly allocated path or NULL; fills *info on success. */
-static char* find_snapshot_file(struct files_snapshot const* s, tr_file_index_t i, tr_sys_path_info* info)
-{
-    char* const part = build_partial_name(s->names[i]);
-    char const* base;
-    char const* sub;
-    char* ret = NULL;
-
-    if (find_file(s->names[i], part, s->download_dir, s->incomplete_dir, &base, &sub, info))
-    {
-        ret = tr_buildPath(base, sub, NULL); /* sub may point into part: build before freeing it */
-    }
-
-    tr_free(part);
-    return ret;
-}
-
-
 char* tr_torrentFindFile(tr_torrent const* tor, tr_file_index_t fileNum)
 {
     TR_ASSERT(tr_isTorrent(tor));
@@ -3886,16 +3903,6 @@ static void refreshCurrentDir(tr_torrent* tor)
     TR_ASSERT(dir == tor->downloadDir || dir == tor->incompleteDir);
 
     tor->currentDir = dir;
-}
-
-static char* build_partial_name(char const* name)
-{
-    return tr_strdup_printf("%s.part", name);
-}
-
-char* tr_torrentBuildPartial(tr_torrent const* tor, tr_file_index_t fileNum)
-{
-    return build_partial_name(tor->info.files[fileNum].name);
 }
 
 /***
