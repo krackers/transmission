@@ -279,9 +279,6 @@ bool trashDataFile(const char * filename, tr_error ** error)
 - (void) dealloc
 {
     [[NSNotificationCenter defaultCenter] removeObserver: self];
-
-    if (fFileStat)
-        tr_torrentFilesFree(fFileStat, [self fileCount]);
     tr_metainfoFree(&fInfo);
 }
 
@@ -302,14 +299,6 @@ bool trashDataFile(const char * filename, tr_error ** error)
 
     //allow the file to be indexed by Time Machine
     [self setTimeMachineExclude: NO];
-
-    //free now, as otherwise dealloc calls [self fileCount],
-    // which would read fInfo after libtransmission has freed it
-    if (fFileStat)
-    {
-        tr_torrentFilesFree(fFileStat, [self fileCount]);
-        fFileStat = NULL;
-    }
 
     tr_torrent * handle = fHandle;
     //nothing on the main thread should touch the handle after this point
@@ -1507,12 +1496,26 @@ bool trashDataFile(const char * filename, tr_error ** error)
     return fInfo.fileCount;
 }
 
-- (void) updateFileStat
+- (void) refreshFileStats: (void (^)(BOOL found)) completion
 {
-    if (fFileStat)
-        tr_torrentFilesFree(fFileStat, [self fileCount]);
+    [self withHandleOnLibThread: ^id (tr_torrent * tor) {
+        tr_file_index_t count = 0;
+        tr_file_stat * stats = tr_torrentFiles(tor, &count);
+        return TRDataOwningBuffer(stats, count * sizeof(tr_file_stat), ^(void * b) { tr_torrentFilesFree(b, count); });
+    } completion: ^(BOOL found, NSData * data) {
+        if (found)
+            self->fFileStatData = data;
+        if (completion)
+            completion(found);
+    }];
+}
 
-    fFileStat = tr_torrentFiles(fHandle, NULL);
+// NULL until the first fetch lands, or if the index is past what was fetched
+- (const tr_file_stat *) fileStatAtIndex: (NSUInteger) index
+{
+    if (index >= [fFileStatData length] / sizeof(tr_file_stat))
+        return NULL;
+    return (const tr_file_stat *)[fFileStatData bytes] + index;
 }
 
 - (CGFloat) fileProgress: (FileListNode *) node
@@ -1520,24 +1523,36 @@ bool trashDataFile(const char * filename, tr_error ** error)
     if ([self fileCount] == 1 || [self isComplete])
         return [self progress];
 
-    if (!fFileStat)
-        [self updateFileStat];
-
     // #5501
-    if ([node size] == 0) {
+    if ([node size] == 0)
         return 1.0;
-    }
 
     NSIndexSet * indexSet = [node indexes];
-
-    if ([indexSet count] == 1)
-        return fFileStat[[indexSet firstIndex]].progress;
-
     uint64_t have = 0;
-    for (NSInteger index = [indexSet firstIndex]; index != NSNotFound; index = [indexSet indexGreaterThanIndex: index])
-        have += fFileStat[index].bytesCompleted;
-
+    for (NSUInteger index = [indexSet firstIndex]; index != NSNotFound; index = [indexSet indexGreaterThanIndex: index])
+    {
+        const tr_file_stat * stat = [self fileStatAtIndex: index];
+        if (stat == NULL)
+            continue;
+        if ([indexSet count] == 1)
+            return stat->progress;
+        have += stat->bytesCompleted;
+    }
     return (CGFloat)have / [node size];
+}
+
+- (BOOL) canChangeDownloadCheckForFiles: (NSIndexSet *) indexSet
+{
+    if ([self fileCount] == 1 || [self isComplete])
+        return NO;
+
+    for (NSUInteger index = [indexSet firstIndex]; index != NSNotFound; index = [indexSet indexGreaterThanIndex: index])
+    {
+        const tr_file_stat * stat = [self fileStatAtIndex: index];
+        if (stat == NULL || stat->progress < 1.0) // unknown counts as changeable
+            return YES;
+    }
+    return NO;
 }
 
 - (BOOL) canChangeDownloadCheckForFile: (NSUInteger) index
@@ -1547,24 +1562,6 @@ bool trashDataFile(const char * filename, tr_error ** error)
     return [self canChangeDownloadCheckForFiles: [NSIndexSet indexSetWithIndex: index]];
 }
 
-- (BOOL) canChangeDownloadCheckForFiles: (NSIndexSet *) indexSet
-{
-    if ([self fileCount] == 1 || [self isComplete])
-        return NO;
-
-    if (!fFileStat)
-        [self updateFileStat];
-
-    __block BOOL canChange = NO;
-    [indexSet enumerateIndexesWithOptions: NSEnumerationConcurrent usingBlock: ^(NSUInteger index, BOOL *stop) {
-        if (fFileStat[index].progress < 1.0)
-        {
-            canChange = YES;
-            *stop = YES;
-        }
-    }];
-    return canChange;
-}
 
 - (NSInteger) checkForFiles: (NSIndexSet *) indexSet
 {

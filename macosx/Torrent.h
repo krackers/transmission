@@ -48,7 +48,7 @@ typedef enum {
 
     NSString * fHashString;
 
-    tr_file_stat * fFileStat;
+    NSData * fFileStatData; // tr_file_stat[]
     NSArray * fFileList, * fFlatFileList;
 
     NSIndexSet * fPreviousFinishedIndexes;
@@ -91,6 +91,7 @@ typedef enum {
 - (void) fetchPieceInfoOfSize: (NSInteger) size
                    completion: (void (^)(NSData * availability, NSData * amountFinished)) completion;
 
+- (void) refreshFileStats: (void (^)(BOOL found)) completion;
 - (NSIndexSet *) previousFinishedPieces;
 - (void) setPreviousFinishedPieces: (NSIndexSet *) indexes;
 
@@ -240,7 +241,6 @@ typedef enum {
 - (NSArray *) fileList;
 - (NSArray *) flatFileList;
 - (NSInteger) fileCount;
-- (void) updateFileStat;
 
 //methods require fileStats to have been updated recently to be accurate
 - (CGFloat) fileProgress: (FileListNode *) node;

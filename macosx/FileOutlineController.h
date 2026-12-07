@@ -33,6 +33,7 @@
     IBOutlet FileOutlineView * fOutline;
 
     NSString * fFilterText;
+    Torrent * fRefreshingTorrent; // torrent with a file-stat fetch in flight, if any
 }
 
 - (FileOutlineView *) outlineView;

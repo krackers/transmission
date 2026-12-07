@@ -89,6 +89,8 @@ typedef enum
 
     [fOutline reloadData];
     [fOutline deselectAll: nil]; //do this after reloading the data #4575
+
+    [self refresh];
 }
 
 - (void) setFilterText: (NSString *) text
@@ -196,9 +198,17 @@ typedef enum
 
 - (void) refresh
 {
-    [fTorrent updateFileStat];
+    Torrent * torrent = fTorrent;
+    if (!torrent || fRefreshingTorrent == torrent)
+        return;
 
-    [fOutline setNeedsDisplay: YES];
+    fRefreshingTorrent = torrent;
+    [torrent refreshFileStats: ^(BOOL found) {
+        if (fRefreshingTorrent == torrent)
+            fRefreshingTorrent = nil;
+        if (fTorrent == torrent)
+            [fOutline setNeedsDisplay: YES];
+    }];
 }
 
 - (void) outlineViewSelectionDidChange: (NSNotification *) notification
