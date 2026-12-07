@@ -45,15 +45,25 @@ void TRRunOnLibThread(tr_session * session, id (^work)(void), void (^completion)
     NSCParameterAssert(session != NULL);
     NSCParameterAssert(work != nil);
     NSCParameterAssert(completion != nil);
+    NSCAssert([NSThread isMainThread], @"TRRunOnLibThread must be called on the main thread");
+
+    // __block storage is shared by job and the main-queue block.
+    __block id (^workRef)(void) = [work copy];
+    __block void (^completionRef)(id) = [completion copy];
 
     void (^job)(void) = ^{
         id result = nil;
         @autoreleasepool
         {
-            result = work();
+            result = workRef();
         }
         // still under the session lock here (held by tr_sessionRunLockedInEventThread)
-        dispatch_async(dispatch_get_main_queue(), ^{ completion(result); });
+        dispatch_async(dispatch_get_main_queue(), ^{
+            completionRef(result);
+            // clearing here ensures that dealloc runs on main
+            workRef = nil;
+            completionRef = nil;
+        });
     };
 
     tr_sessionRunLockedInEventThread(session, runBlockTrampoline, (__bridge_retained void *)[job copy]);
