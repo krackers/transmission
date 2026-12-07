@@ -26,6 +26,7 @@
 #include <libtransmission/transmission.h>
 
 @class FileListNode;
+@class TRLibRequest;
 
 typedef enum {
     TorrentDeterminationAutomatic = 0,
@@ -268,5 +269,8 @@ typedef enum {
 
 - (NSData *) piecesBarAmounts;
 - (void) clearPiecesBarAmounts;
+
++ (TRLibRequest *) statsRequestForTorrents: (NSArray *) torrents completion: (void (^)(BOOL filterInputsChanged)) completion;
++ (TRLibRequest *) piecesBarRequestForTorrents: (NSArray *) torrents;
 
 @end

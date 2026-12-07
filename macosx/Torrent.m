@@ -84,7 +84,15 @@ static uint64_t gStatSeq;
 - (BOOL) shouldShowEta;
 - (NSString *) etaString;
 
+- (BOOL) applyStat: (const tr_stat *) stat;
+
 - (void) setTimeMachineExclude: (BOOL) exclude;
+- (void) withHandleOnLibThread: (id (^)(tr_torrent * tor)) work
+                    completion: (void (^)(BOOL found, id result)) completion;
+
+- (NSArray *) peerDictsFromStats: (const tr_peer_stat *) peers count: (int) totalPeers;
+- (NSArray *) webSeedDictsFromSpeeds: (const double *) dlSpeeds count: (int) size;
+- (NSString *) computeTrackerSortKey;
 
 @end
 
@@ -382,30 +390,6 @@ bool trashDataFile(const char * filename, tr_error ** error)
     [Torrent updateTorrents: @[ self ]];
 }
 
-- (bool) applyStat: (const tr_stat *) stat
-{
-    const BOOL hadStat = fStatValid;
-    const tr_torrent_activity oldActivity = fStat.activity;
-    const BOOL wasStalled = fStat.isStalled;
-
-    fStat = *stat;
-    fStatValid = YES;
-
-    //when the torrent is first loaded, update the time machine exclusion
-    if (!fTimeMachineExcludeInitialized)
-    {
-        const uint64_t haveTotal = [self haveTotal];
-        // throttle retries to only when new data written
-        if (haveTotal > 0 && haveTotal != fTimeMachineExcludeLastHaveTotal)
-        {
-            fTimeMachineExcludeLastHaveTotal = haveTotal;
-            [self updateTimeMachineExclude];
-        }
-    }
-    bool changed = hadStat && (oldActivity != fStat.activity || wasStalled != fStat.isStalled);
-    return changed;
-}
-
 + (void) updateTorrents: (NSArray *) torrents
 {
     const NSUInteger count = [torrents count];
@@ -443,38 +427,6 @@ bool trashDataFile(const char * filename, tr_error ** error)
 
     tr_free(stats);
 }
-
-+ (TRLibRequest *) statsRequestForTorrents: (NSArray *) torrents completion: (void (^)(BOOL filterInputsChanged)) completion
-{
-    const NSUInteger n = [torrents count];
-    if (n == 0)
-        return nil;
-
-    const uint64_t reqSeq = ++gStatSeq;
-    tr_session * const session = ((Torrent *)torrents[0])->fSession;
-    NSData * const idData = TRIdDataForTorrents(torrents);
-
-    return [[TRLibRequest alloc] initWithWork: ^id {
-        tr_stat * stats = tr_torrentStatBatchById(session, [idData bytes], (int)n);
-        return TRDataOwningBuffer(stats, n * sizeof(tr_stat), ^(void * b) { tr_free(b); });
-    } apply: ^(NSData * statData) {
-        const tr_stat * stats = [statData bytes];
-        BOOL changed = NO;
-        for (NSUInteger i = 0; stats != NULL && i < n; i++)
-        {
-            if (stats[i].id == -1)
-                continue;
-
-            Torrent * torrent = [Torrent torrentForId: stats[i].id];
-            if (!torrent || torrent->fStatSeq > reqSeq)
-                continue;
-
-            changed |= [torrent applyStat: &stats[i]];
-        }
-        completion(changed);
-    }];
-}
-
 
 - (void) startTransferIgnoringQueue: (BOOL) ignoreQueue
 {
@@ -1130,60 +1082,9 @@ bool trashDataFile(const char * filename, tr_error ** error)
     return error;
 }
 
-- (NSArray *) peerDictsFromStats: (const tr_peer_stat *) peers count: (int) totalPeers
-{
-    NSMutableArray * peerDicts = [NSMutableArray arrayWithCapacity: totalPeers];
-    for (int i = 0; i < totalPeers; i++)
-    {
-        const tr_peer_stat * peer = &peers[i];
-        NSMutableDictionary * dict = [NSMutableDictionary dictionaryWithCapacity: 12];
-
-        dict[@"Name"] = [self name];
-        dict[@"From"] = @(peer->from);
-        dict[@"IP"] = @(peer->addr);
-        dict[@"Port"] = @(peer->port);
-        dict[@"Progress"] = @(peer->progress);
-        dict[@"UploadOnly"] = @(peer->isUploadOnly);
-        dict[@"Encryption"] = @(peer->isEncrypted);
-        dict[@"uTP"] = @(peer->isUTP);
-        dict[@"Client"] = @(peer->client);
-        dict[@"Flags"] = @(peer->flagStr);
-
-        if (peer->isUploadingTo)
-            dict[@"UL To Rate"] = @(peer->rateToPeer_KBps);
-        if (peer->isDownloadingFrom)
-            dict[@"DL From Rate"] = @(peer->rateToClient_KBps);
-
-        [peerDicts addObject: dict];
-    }
-    return peerDicts;
-}
-
 - (NSUInteger) webSeedCount
 {
     return fInfo.webseedCount;
-}
-
-- (NSArray *) webSeedDictsFromSpeeds: (const double *) dlSpeeds count: (int) size
-{
-    if (dlSpeeds == NULL)
-        return @[];
-    // fInfo might be stale metadata, so always compare to min.
-    size = MIN((int)fInfo.webseedCount, size);
-    NSMutableArray * webSeeds = [NSMutableArray arrayWithCapacity: size];
-    for (NSInteger i = 0; i < size; i++)
-    {
-        NSMutableDictionary * dict = [NSMutableDictionary dictionaryWithCapacity: 3];
-
-        dict[@"Name"] = [self name];
-        dict[@"Address"] = @(fInfo.webseeds[i]);
-
-        if (dlSpeeds[i] != -1.0)
-            dict[@"DL From Rate"] = @(dlSpeeds[i]);
-
-        [webSeeds addObject: dict];
-    }
-    return webSeeds;
 }
 
 + (void) fetchPeersForTorrents: (NSArray *) torrents
@@ -1841,6 +1742,118 @@ bool trashDataFile(const char * filename, tr_error ** error)
     return location ? [NSURL fileURLWithPath: location] : nil;
 }
 
++ (Torrent *) torrentForId: (int) torrentId
+{
+    NSAssert([NSThread isMainThread], @"torrentForId: must be called on the main thread");
+    return [liveTorrents() objectForKey: @(torrentId)];
+}
+
+- (void) refreshMetaInfo
+{
+    if (!fHandle) {
+        return;
+    }
+    tr_info fresh;
+    tr_torrentMetaInfoCopy(fHandle, &fresh);
+    tr_metainfoFree(&fInfo); // safe on the zero-filled struct from alloc
+    fInfo = fresh;
+
+    fTrackerSortKey = [self computeTrackerSortKey];
+}
+
+- (void) reloadAfterExternalRename
+{
+    [self refreshMetaInfo];
+    if (![self isMagnet])
+        [self createFileList];
+    fIcon = nil;
+}
+
+- (NSData *) piecesBarAmounts
+{
+    return fPiecesBarAmounts;
+}
+
+- (void) clearPiecesBarAmounts {
+    fPiecesBarAmounts = nil;
+}
+
+
++ (TRLibRequest *) statsRequestForTorrents: (NSArray *) torrents completion: (void (^)(BOOL filterInputsChanged)) completion
+{
+    const NSUInteger n = [torrents count];
+    if (n == 0)
+        return nil;
+
+    const uint64_t reqSeq = ++gStatSeq;
+    tr_session * const session = ((Torrent *)torrents[0])->fSession;
+    NSData * const idData = TRIdDataForTorrents(torrents);
+
+    return [[TRLibRequest alloc] initWithWork: ^id {
+        tr_stat * stats = tr_torrentStatBatchById(session, [idData bytes], (int)n);
+        return TRDataOwningBuffer(stats, n * sizeof(tr_stat), ^(void * b) { tr_free(b); });
+    } apply: ^(NSData * statData) {
+        const tr_stat * stats = [statData bytes];
+        BOOL changed = NO;
+        for (NSUInteger i = 0; stats != NULL && i < n; i++)
+        {
+            if (stats[i].id == -1)
+                continue;
+
+            Torrent * torrent = [Torrent torrentForId: stats[i].id];
+            if (!torrent || torrent->fStatSeq > reqSeq)
+                continue;
+
+            changed |= [torrent applyStat: &stats[i]];
+        }
+        completion(changed);
+    }];
+}
+
+
+// nil if there's nothing to do (no non-magnet torrents)
++ (TRLibRequest *) piecesBarRequestForTorrents: (NSArray *) torrents
+{
+    NSMutableData * idBuffer = [NSMutableData dataWithCapacity: [torrents count] * sizeof(int)];
+    NSMutableData * sizeBuffer = [NSMutableData dataWithCapacity: [torrents count] * sizeof(int)];
+    tr_session * session = NULL;
+
+    for (Torrent * torrent in torrents)
+    {
+        if ([torrent isMagnet])
+            continue;
+        const int torrentId = [torrent torrentId];
+        const int size = (int)MIN([torrent pieceCount], kPiecesBarMaxPieces);
+        [idBuffer appendBytes: &torrentId length: sizeof(int)];
+        [sizeBuffer appendBytes: &size length: sizeof(int)];
+        session = torrent->fSession;
+    }
+
+    const int n = (int)([idBuffer length] / sizeof(int));
+    if (n == 0)
+        return nil;
+    // not mutated past this point, so safe to avoid copy
+    NSData * const idData = idBuffer;
+    NSData * const sizeData = sizeBuffer;
+
+    return [[TRLibRequest alloc] initWithWork: ^id {
+        tr_amount_finished * results = tr_torrentAmountFinishedBatchById(session, [idData bytes], [sizeData bytes], n);
+        return TRDataOwningBuffer(results, n * sizeof(tr_amount_finished), ^(void * b) { tr_free(b); });
+    } apply: ^(NSData * data) {
+        const tr_amount_finished * results = [data bytes];
+        for (int i = 0; results != NULL && i < n; i++)
+        {
+            if (results[i].id == -1)
+                continue;
+            Torrent * torrent = [Torrent torrentForId: results[i].id]; // nil if removed meanwhile
+            if (!torrent)
+                continue;
+            torrent->fPiecesBarAmounts = [NSData dataWithBytes: results[i].amounts
+                                                        length: results[i].count * sizeof(float)];
+        }
+    }];
+}
+
 @end
 
 @implementation Torrent (Private)
@@ -2165,15 +2178,6 @@ bool trashDataFile(const char * filename, tr_error ** error)
     completionHandler(success);
 }
 
-- (void) reloadAfterExternalRename
-{
-    [self refreshMetaInfo];
-    if (![self isMagnet])
-        [self createFileList];
-    fIcon = nil;
-}
-
-
 - (BOOL) shouldShowEta
 {
     if (fStat.activity == TR_STATUS_DOWNLOAD)
@@ -2191,19 +2195,6 @@ bool trashDataFile(const char * filename, tr_error ** error)
     }
 
     return NO;
-}
-
-- (void) refreshMetaInfo
-{
-    if (!fHandle) {
-        return;
-    }
-    tr_info fresh;
-    tr_torrentMetaInfoCopy(fHandle, &fresh);
-    tr_metainfoFree(&fInfo); // safe on the zero-filled struct from alloc
-    fInfo = fresh;
-
-    fTrackerSortKey = [self computeTrackerSortKey];
 }
 
 - (NSString *) computeTrackerSortKey {
@@ -2277,62 +2268,81 @@ bool trashDataFile(const char * filename, tr_error ** error)
     }
 }
 
-+ (Torrent *) torrentForId: (int) torrentId
+
+- (BOOL) applyStat: (const tr_stat *) stat
 {
-    NSAssert([NSThread isMainThread], @"torrentForId: must be called on the main thread");
-    return [liveTorrents() objectForKey: @(torrentId)];
-}
+    const BOOL hadStat = fStatValid;
+    const tr_torrent_activity oldActivity = fStat.activity;
+    const BOOL wasStalled = fStat.isStalled;
 
-- (NSData *) piecesBarAmounts
-{
-    return fPiecesBarAmounts;
-}
+    fStat = *stat;
+    fStatValid = YES;
 
-- (void) clearPiecesBarAmounts {
-    fPiecesBarAmounts = nil;
-}
-
-// nil if there's nothing to do (no non-magnet torrents)
-+ (TRLibRequest *) piecesBarRequestForTorrents: (NSArray *) torrents
-{
-    NSMutableData * idBuffer = [NSMutableData dataWithCapacity: [torrents count] * sizeof(int)];
-    NSMutableData * sizeBuffer = [NSMutableData dataWithCapacity: [torrents count] * sizeof(int)];
-    tr_session * session = NULL;
-
-    for (Torrent * torrent in torrents)
+    //when the torrent is first loaded, update the time machine exclusion
+    if (!fTimeMachineExcludeInitialized)
     {
-        if ([torrent isMagnet])
-            continue;
-        const int torrentId = [torrent torrentId];
-        const int size = (int)MIN([torrent pieceCount], kPiecesBarMaxPieces);
-        [idBuffer appendBytes: &torrentId length: sizeof(int)];
-        [sizeBuffer appendBytes: &size length: sizeof(int)];
-        session = torrent->fSession;
-    }
-
-    const int n = (int)([idBuffer length] / sizeof(int));
-    if (n == 0)
-        return nil;
-    // not mutated past this point, so safe to avoid copy
-    NSData * const idData = idBuffer;
-    NSData * const sizeData = sizeBuffer;
-
-    return [[TRLibRequest alloc] initWithWork: ^id {
-        tr_amount_finished * results = tr_torrentAmountFinishedBatchById(session, [idData bytes], [sizeData bytes], n);
-        return TRDataOwningBuffer(results, n * sizeof(tr_amount_finished), ^(void * b) { tr_free(b); });
-    } apply: ^(NSData * data) {
-        const tr_amount_finished * results = [data bytes];
-        for (int i = 0; results != NULL && i < n; i++)
+        const uint64_t haveTotal = [self haveTotal];
+        // throttle retries to only when new data written
+        if (haveTotal > 0 && haveTotal != fTimeMachineExcludeLastHaveTotal)
         {
-            if (results[i].id == -1)
-                continue;
-            Torrent * torrent = [Torrent torrentForId: results[i].id]; // nil if removed meanwhile
-            if (!torrent)
-                continue;
-            torrent->fPiecesBarAmounts = [NSData dataWithBytes: results[i].amounts
-                                                        length: results[i].count * sizeof(float)];
+            fTimeMachineExcludeLastHaveTotal = haveTotal;
+            [self updateTimeMachineExclude];
         }
-    }];
+    }
+    // return true if changed
+    return hadStat && (oldActivity != fStat.activity || wasStalled != fStat.isStalled);
+}
+
+
+- (NSArray *) peerDictsFromStats: (const tr_peer_stat *) peers count: (int) totalPeers
+{
+    NSMutableArray * peerDicts = [NSMutableArray arrayWithCapacity: totalPeers];
+    for (int i = 0; i < totalPeers; i++)
+    {
+        const tr_peer_stat * peer = &peers[i];
+        NSMutableDictionary * dict = [NSMutableDictionary dictionaryWithCapacity: 12];
+
+        dict[@"Name"] = [self name];
+        dict[@"From"] = @(peer->from);
+        dict[@"IP"] = @(peer->addr);
+        dict[@"Port"] = @(peer->port);
+        dict[@"Progress"] = @(peer->progress);
+        dict[@"UploadOnly"] = @(peer->isUploadOnly);
+        dict[@"Encryption"] = @(peer->isEncrypted);
+        dict[@"uTP"] = @(peer->isUTP);
+        dict[@"Client"] = @(peer->client);
+        dict[@"Flags"] = @(peer->flagStr);
+
+        if (peer->isUploadingTo)
+            dict[@"UL To Rate"] = @(peer->rateToPeer_KBps);
+        if (peer->isDownloadingFrom)
+            dict[@"DL From Rate"] = @(peer->rateToClient_KBps);
+
+        [peerDicts addObject: dict];
+    }
+    return peerDicts;
+}
+
+- (NSArray *) webSeedDictsFromSpeeds: (const double *) dlSpeeds count: (int) size
+{
+    if (dlSpeeds == NULL)
+        return @[];
+    // fInfo might be stale metadata, so always compare to min.
+    size = MIN((int)fInfo.webseedCount, size);
+    NSMutableArray * webSeeds = [NSMutableArray arrayWithCapacity: size];
+    for (NSInteger i = 0; i < size; i++)
+    {
+        NSMutableDictionary * dict = [NSMutableDictionary dictionaryWithCapacity: 3];
+
+        dict[@"Name"] = [self name];
+        dict[@"Address"] = @(fInfo.webseeds[i]);
+
+        if (dlSpeeds[i] != -1.0)
+            dict[@"DL From Rate"] = @(dlSpeeds[i]);
+
+        [webSeeds addObject: dict];
+    }
+    return webSeeds;
 }
 
 - (void) withHandleOnLibThread: (id (^)(tr_torrent * tor)) work
