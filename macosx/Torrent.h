@@ -88,8 +88,9 @@ typedef enum {
 - (NSString *) currentDirectory;
 - (int) torrentId;
 
-- (void) getAvailability: (int8_t *) tab size: (NSInteger) size;
-- (void) getAmountFinished: (float *) tab size: (NSInteger) size;
+- (void) fetchPieceInfoOfSize: (NSInteger) size
+                   completion: (void (^)(NSData * availability, NSData * amountFinished)) completion;
+
 - (NSIndexSet *) previousFinishedPieces;
 - (void) setPreviousFinishedPieces: (NSIndexSet *) indexes;
 

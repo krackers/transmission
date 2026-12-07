@@ -345,30 +345,6 @@ bool trashDataFile(const char * filename, tr_error ** error)
     return result;
 }
 
-- (void) getAvailability: (int8_t *) tab size: (NSInteger) size
-{
-    if (size <= 0)
-        return;
-    if (!fHandle)
-    {
-        memset(tab, 0, size * sizeof(int8_t));
-        return;
-    }
-    tr_torrentAvailability(fHandle, tab, size);
-}
-
-- (void) getAmountFinished: (float *) tab size: (NSInteger) size
-{
-    if (size <= 0)
-        return;
-    if (!fHandle)
-    {
-        memset(tab, 0, size * sizeof(float));
-        return;
-    }
-    tr_torrentAmountFinished(fHandle, tab, size);
-}
-
 - (NSIndexSet *) previousFinishedPieces
 {
     //if the torrent hasn't been seen in a bit, and therefore hasn't been refreshed, return nil
@@ -376,6 +352,22 @@ bool trashDataFile(const char * filename, tr_error ** error)
         return fPreviousFinishedIndexes;
     else
         return nil;
+}
+
+- (void) fetchPieceInfoOfSize: (NSInteger) size
+                   completion: (void (^)(NSData * availability, NSData * amountFinished)) completion
+{
+    [self withHandleOnLibThread: ^id (tr_torrent * tor) {
+        if (size <= 0 || !tr_torrentHasMetadata(tor))
+            return nil;
+        NSMutableData * availability = [[NSMutableData alloc] initWithLength: size * sizeof(int8_t)];
+        NSMutableData * amounts = [[NSMutableData alloc] initWithLength: size * sizeof(float)];
+        tr_torrentAvailability(tor, [availability mutableBytes], (int)size);
+        tr_torrentAmountFinished(tor, [amounts mutableBytes], (int)size);
+        return @[ availability, amounts ];
+    } completion: ^(BOOL found, NSArray * result) {
+        completion(result[0], result[1]); // both nil if removed or still a magnet
+    }];
 }
 
 - (void) setPreviousFinishedPieces: (NSIndexSet *) indexes

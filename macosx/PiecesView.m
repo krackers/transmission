@@ -91,32 +91,35 @@ enum
 {
     tr_free(fPieces);
     fPieces = NULL;
+    ++fGeneration;
 }
 
 - (void) updateView
 {
-    if (!fTorrent)
+    // Bail if already being fetched
+    if (!fTorrent || fFetchGeneration == fGeneration)
         return;
 
+    const NSUInteger generation = fGeneration;
+    fFetchGeneration = generation;
+
+    [fTorrent fetchPieceInfoOfSize: fNumPieces completion: ^(NSData * availability, NSData * amountFinished) {
+        if (fFetchGeneration == generation)
+            fFetchGeneration = 0; // nothing in flight after this
+
+        if (generation == fGeneration && availability && amountFinished)
+            [self drawAvailability: [availability bytes] amountFinished: [amountFinished bytes]];
+    }];
+}
+
+- (void) drawAvailability: (const int8_t *) pieces amountFinished: (const float *) piecesPercent
+{
     //determine if first time
     const BOOL first = fPieces == NULL;
     if (first)
         fPieces = (int8_t *)tr_malloc(fNumPieces * sizeof(int8_t));
 
-    int8_t * pieces = NULL;
-    float * piecesPercent = NULL;
-
     const BOOL showAvailablity = [[NSUserDefaults standardUserDefaults] boolForKey: @"PiecesViewShowAvailability"];
-    if (showAvailablity)
-    {
-        pieces = (int8_t *)tr_malloc(fNumPieces * sizeof(int8_t));
-        [fTorrent getAvailability: pieces size: fNumPieces];
-    }
-    else
-    {
-        piecesPercent = (float *)tr_malloc(fNumPieces * sizeof(float));
-        [fTorrent getAmountFinished: piecesPercent size: fNumPieces];
-    }
 
     NSImage * image = [self image];
 
@@ -190,9 +193,6 @@ enum
         [image unlockFocus];
         [self setNeedsDisplay];
     }
-
-    tr_free(pieces);
-    tr_free(piecesPercent);
 }
 
 - (BOOL) acceptsFirstMouse: (NSEvent *) event

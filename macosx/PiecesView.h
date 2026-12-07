@@ -32,6 +32,9 @@
 
     Torrent * fTorrent;
     NSInteger fNumPieces, fAcross, fWidth, fExtraBorder;
+    NSUInteger fGeneration;  // current generation, older generations are dropped
+    NSUInteger fFetchGeneration; // generation of fetch in flight. 0 if not in flight.
+
 }
 
 - (void) setTorrent: (Torrent *) torrent;
