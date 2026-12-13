@@ -39,6 +39,10 @@
 #define USE_LIBCURL_SOCKOPT
 #endif
 
+#ifndef CURL_VERSION_BITS
+#define CURL_VERSION_BITS(x, y, z) ((x) << 16 | (y) << 8 | (z))
+#endif
+
 enum
 {
     THREADFUNC_MAX_SLEEP_MSEC = 200,
