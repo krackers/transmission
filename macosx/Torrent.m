@@ -841,6 +841,7 @@ bool trashDataFile(const char * filename, tr_error ** error)
 
 - (BOOL) addTrackerToNewTier: (NSString *) tracker
 {
+    [self refreshMetaInfo]; // pick up trackers changed elsewhere (e.g. RPC)
     tracker = [tracker stringByTrimmingCharactersInSet: [NSCharacterSet whitespaceAndNewlineCharacterSet]];
 
     if ([tracker rangeOfString: @"://"].location == NSNotFound)
@@ -868,6 +869,8 @@ bool trashDataFile(const char * filename, tr_error ** error)
 
 - (void) removeTrackers: (NSSet *) trackers
 {
+    [self refreshMetaInfo]; // pick up trackers changed elsewhere (e.g. RPC)
+
     //recreate the tracker structure
     tr_tracker_info * trackerStructs = tr_new0(tr_tracker_info, fInfo.trackerCount);
 
