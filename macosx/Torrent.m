@@ -2085,6 +2085,7 @@ bool trashDataFile(const char * filename, tr_error ** error)
             //quarantine the finished data
             NSString * dataLocation = [[self currentDirectory] stringByAppendingPathComponent: [self name]];
             NSDictionary * quarantineProperties = @{ (NSString *)kLSQuarantineTypeKey : (NSString *)kLSQuarantineTypeOtherDownload };
+#if defined(__MAC_10_10) && __MAC_OS_X_VERSION_MAX_ALLOWED >= __MAC_10_10
             if ([NSApp isOnYosemiteOrBetter])
             {
                 NSURL * dataLocationUrl = [NSURL fileURLWithPath: dataLocation];
@@ -2093,6 +2094,7 @@ bool trashDataFile(const char * filename, tr_error ** error)
                     NSLog(@"Failed to quarantine %@: %@", dataLocation, [error description]);
             }
             else
+#endif
             {
                 NSString * dataLocation = [[self currentDirectory] stringByAppendingPathComponent: [self name]];
                 FSRef ref;
@@ -2254,6 +2256,7 @@ bool trashDataFile(const char * filename, tr_error ** error)
 
     NSString * idleString;
 
+#if defined(__MAC_10_10) && __MAC_OS_X_VERSION_MAX_ALLOWED >= __MAC_10_10
     if ([NSApp isOnYosemiteOrBetter]) {
         static NSDateComponentsFormatter *formatter;
         static dispatch_once_t onceToken;
@@ -2267,7 +2270,9 @@ bool trashDataFile(const char * filename, tr_error ** error)
 
         idleString = [formatter stringFromTimeInterval: eta];
     }
-    else {
+    else
+#endif
+    {
         idleString = [NSString timeString: eta includesTimeRemainingPhrase: YES showSeconds: YES maxFields: 2];
     }
 

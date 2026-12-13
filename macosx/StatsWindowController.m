@@ -185,6 +185,7 @@ tr_session * fLib = NULL;
         : NSLocalizedString(@"Total N/A", "stats total");
     [fRatioAllField setStringValue: totalRatioString];
 
+#if defined(__MAC_10_10) && __MAC_OS_X_VERSION_MAX_ALLOWED >= __MAC_10_10
     if ([NSApp isOnYosemiteOrBetter]) {
         static NSDateComponentsFormatter *timeFormatter;
         static dispatch_once_t onceToken;
@@ -198,7 +199,9 @@ tr_session * fLib = NULL;
         [fTimeField setStringValue: [timeFormatter stringFromTimeInterval:statsSession.secondsActive]];
         [fTimeAllField setStringValue: [NSString stringWithFormat: NSLocalizedString(@"%@ total", "stats total"), [timeFormatter stringFromTimeInterval:statsAll.secondsActive]]];
     }
-    else {
+    else
+#endif
+    {
         [fTimeField setStringValue: [NSString timeString: statsSession.secondsActive includesTimeRemainingPhrase:NO showSeconds: NO]];
         [fTimeAllField setStringValue: [NSString stringWithFormat: NSLocalizedString(@"%@ total", "stats total"), [NSString timeString: statsAll.secondsActive includesTimeRemainingPhrase:NO showSeconds: NO]]];
     }

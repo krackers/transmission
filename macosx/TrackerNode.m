@@ -158,6 +158,7 @@
             const NSTimeInterval nextAnnounceTimeLeft = fStat.nextAnnounceTime - [[NSDate date] timeIntervalSince1970];
 
             NSString *timeString;
+#if defined(__MAC_10_10) && __MAC_OS_X_VERSION_MAX_ALLOWED >= __MAC_10_10
             if ([NSApp isOnYosemiteOrBetter]) {
                 static NSDateComponentsFormatter *formatter;
                 static dispatch_once_t onceToken;
@@ -170,7 +171,9 @@
 
                 timeString = [formatter stringFromTimeInterval: nextAnnounceTimeLeft];
             }
-            else {
+            else
+#endif
+            {
                 timeString = [NSString timeString: nextAnnounceTimeLeft includesTimeRemainingPhrase: NO showSeconds: YES];
             }
             return [NSString stringWithFormat: NSLocalizedString(@"Next announce in %@", "Tracker next announce"),
