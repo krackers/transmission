@@ -15,8 +15,6 @@ EXTRA_DIST = \
     Defaults.plist \
     Info.plist \
     Transmission_Prefix.pch \
-    Sparkle.framework \
-    sparkle_dsa_pub.pem \
     TransmissionHelp \
     QuickLookPlugin \
     VDKQueue \

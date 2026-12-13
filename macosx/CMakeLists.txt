@@ -198,7 +198,6 @@ set(${PROJECT_NAME}_XIB_FILES
 set(${PROJECT_NAME}_RESOURCES
     Defaults.plist
     Credits.rtf
-    sparkle_dsa_pub.pem
     ../COPYING
     Images/Transmission.icns
     Images/TransmissionDocument.icns
@@ -403,12 +402,9 @@ add_executable(${TR_NAME}-mac MACOSX_BUNDLE
     ${${PROJECT_NAME}_RESOURCES}
 )
 
-find_library(SPARKLE_FRAMEWORK Sparkle PATHS ${PROJECT_SOURCE_DIR} NO_DEFAULT_PATHS)
-
 target_link_libraries(${TR_NAME}-mac
     ${TR_NAME}
     vdkqueue
-    ${SPARKLE_FRAMEWORK}
     "-framework AppKit"
     "-framework Carbon"
     "-framework Foundation"

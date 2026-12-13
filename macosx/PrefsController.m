@@ -22,8 +22,6 @@
 
 #import <Foundation/Foundation.h>
 
-#import <Sparkle/Sparkle.h>
-
 #include <libtransmission/transmission.h>
 #include <libtransmission/utils.h>
 
@@ -128,7 +126,6 @@
         [fDefaults removeObjectForKey: @"SUScheduledCheckInterval"];
         if ([fDefaults objectForKey: @"CheckForUpdates"])
         {
-            //[[SUUpdater sharedUpdater] setAutomaticallyChecksForUpdates: [fDefaults boolForKey: @"CheckForUpdates"]];
             [fDefaults removeObjectForKey: @"CheckForUpdates"];
         }
 

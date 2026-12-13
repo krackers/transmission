@@ -188,12 +188,6 @@
                                     <action selector="showAboutWindow:" target="206" id="1927"/>
                                 </connections>
                             </menuItem>
-                            <menuItem title="Güncellemeleri Kontrol Et" tag="1234" id="975">
-                                <modifierMask key="keyEquivalentModifierMask"/>
-                                <connections>
-                                    <action selector="checkForUpdates:" target="1812" id="1814"/>
-                                </connections>
-                            </menuItem>
                             <menuItem title="Bağış Yap..." tag="5678" id="3212">
                                 <connections>
                                     <action selector="linkDonate:" target="206" id="3213"/>
@@ -855,7 +849,6 @@ CA
                 </menuItem>
             </items>
         </menu>
-        <customObject id="1812" userLabel="SUUpdater" customClass="SUUpdater"/>
         <userDefaultsController representsSharedInstance="YES" id="1815" userLabel="Shared Defaults"/>
         <menu title="Menu" autoenablesItems="NO" id="1936" userLabel="TorrentActionMenu">
             <items>

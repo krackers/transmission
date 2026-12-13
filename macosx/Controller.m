@@ -25,8 +25,6 @@
 #import <Carbon/Carbon.h>
 #import <libkern/OSAtomic.h>
 
-#import <Sparkle/Sparkle.h>
-
 #include <libtransmission/transmission.h>
 #include <libtransmission/utils.h>
 #include <libtransmission/variant.h>
@@ -416,7 +414,6 @@ const NSString* kTemplateIcons[] = {
 
         tr_sessionSetRPCCallback(fLib, rpcCallback, (__bridge void *)(self));
 
-        //[[SUUpdater sharedUpdater] setDelegate: self];
         fQuitRequested = NO;
 
         fPauseOnLaunch = (GetCurrentKeyModifiers() & (optionKey | rightOptionKey)) != 0;
@@ -4653,7 +4650,7 @@ const NSString* kTemplateIcons[] = {
     [[NSWorkspace sharedWorkspace] openURL: [NSURL URLWithString: DONATE_URL]];
 }
 
-- (void) updaterWillRelaunchApplication: (SUUpdater *) updater
+- (void) updaterWillRelaunchApplication: (id) updater
 {
     fQuitRequested = YES;
 }
