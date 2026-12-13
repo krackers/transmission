@@ -161,7 +161,7 @@ typedef enum {
 - (uint64_t) size;
 - (uint64_t) sizeLeft;
 
-- (NSMutableArray *) allTrackerStats;
++ (void) fetchTrackerStatsForTorrents: (NSArray *) torrents completion: (void (^)(NSMutableArray * trackers)) completion
 - (NSArray *) allTrackersFlat; //used by GroupRules
 - (BOOL) addTrackerToNewTier: (NSString *) tracker;
 - (void) removeTrackers: (NSSet *) trackers;

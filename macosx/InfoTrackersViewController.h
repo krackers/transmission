@@ -40,6 +40,8 @@
     TrackerCell * fTrackerCell;
 
     IBOutlet NSSegmentedControl * fTrackerAddRemoveControl;
+    BOOL fFetchInFlight, fFetchPending, fAlertShowing;
+    NSUInteger fGeneration; // bumped whenever an in-flight result would be out of date
 }
 
 - (void) setInfoForTorrents: (NSArray *) torrents;

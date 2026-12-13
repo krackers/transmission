@@ -774,31 +774,59 @@ bool trashDataFile(const char * filename, tr_error ** error)
     return fStat.leftUntilDone;
 }
 
-- (NSMutableArray *) allTrackerStats
+- (void) appendTrackerNodesFromStats: (const tr_tracker_stat *) stats count: (int) count to: (NSMutableArray *) trackers
 {
-    if (!fHandle)
-        return [NSMutableArray array];
-
-    int count;
-    tr_tracker_stat * stats = tr_torrentTrackers(fHandle, &count);
-
-    NSMutableArray * trackers = [NSMutableArray arrayWithCapacity: (count > 0 ? count + (stats[count-1].tier + 1) : 0)];
-
     int prevTier = -1;
-    for (int i=0; i < count; ++i)
+    for (int i = 0; i < count; ++i)
     {
         if (stats[i].tier != prevTier)
         {
             [trackers addObject: @{ @"Tier" : @(stats[i].tier + 1), @"Name" : [self name] }];
             prevTier = stats[i].tier;
         }
+        [trackers addObject: [[TrackerNode alloc] initWithTrackerStat: (tr_tracker_stat *)&stats[i] torrent: self]];
+    }
+}
 
-        TrackerNode * tracker = [[TrackerNode alloc] initWithTrackerStat: &stats[i] torrent: self];
-        [trackers addObject: tracker];
++ (void) fetchTrackerStatsForTorrents: (NSArray *) torrents completion: (void (^)(NSMutableArray * trackers)) completion
+{
+    const NSUInteger n = [torrents count];
+    if (n == 0)
+    {
+        dispatch_async(dispatch_get_main_queue(), ^{ completion([NSMutableArray array]); });
+        return;
     }
 
-    tr_torrentTrackersFree(stats, count);
-    return trackers;
+    tr_session * const session = ((Torrent *)torrents[0])->fSession;
+    NSData * const idData = TRIdDataForTorrents(torrents);
+
+    TRRunOnLibThread(session, ^id {
+        const int * ids = [idData bytes];
+        NSMutableArray * perTorrent = [[NSMutableArray alloc] initWithCapacity: n];
+        for (NSUInteger i = 0; i < n; i++)
+        {
+            tr_torrent * tor = tr_torrentFindLiveFromId(session, ids[i]);
+            int count = 0;
+            tr_tracker_stat * stats = tor != NULL ? tr_torrentTrackers(tor, &count) : NULL;
+            NSData * data = TRDataOwningBuffer(stats, count * sizeof(tr_tracker_stat),
+                                               ^(void * b) { tr_torrentTrackersFree(b, count); });
+            [perTorrent addObject: data ?: [NSNull null]]; // removed, or no trackers
+        }
+        return perTorrent;
+    }, ^(NSArray * perTorrent) {
+        const int * ids = [idData bytes];
+        NSMutableArray * trackers = [NSMutableArray array];
+        for (NSUInteger i = 0; i < n; i++)
+        {
+            NSData * data = perTorrent[i];
+            Torrent * torrent = [Torrent torrentForId: ids[i]]; // nil if removed meanwhile
+            if (!torrent || (id)data == [NSNull null])
+                continue;
+            [torrent appendTrackerNodesFromStats: [data bytes]
+                                           count: (int)([data length] / sizeof(tr_tracker_stat)) to: trackers];
+        }
+        completion(trackers);
+    });
 }
 
 - (NSArray *) allTrackersFlat

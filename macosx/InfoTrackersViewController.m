@@ -39,6 +39,8 @@
 
 - (void) addTrackers;
 - (void) removeTrackers;
+- (void) fetchTrackers;
+- (void) applyTrackers: (NSMutableArray *) trackers;
 
 @end
 
@@ -77,6 +79,7 @@
 {
     //don't check if it's the same in case the metadata changed
     fTorrents = torrents;
+    ++fGeneration;
 
     fSet = NO;
 }
@@ -85,48 +88,9 @@
 {
     if (!fSet)
         [self setupInfo];
-
     if ([fTorrents count] == 0)
         return;
-
-    //get updated tracker stats
-    if ([fTrackerTable editedRow] == -1)
-    {
-        NSArray * oldTrackers = fTrackers;
-
-        if ([fTorrents count] == 1)
-            fTrackers = [fTorrents[0] allTrackerStats];
-        else
-        {
-            fTrackers = [[NSMutableArray alloc] init];
-            for (Torrent * torrent in fTorrents)
-                [fTrackers addObjectsFromArray: [torrent allTrackerStats]];
-        }
-
-        [fTrackerTable setTrackers: fTrackers];
-
-        if (oldTrackers && [fTrackers isEqualToArray: oldTrackers])
-            [fTrackerTable setNeedsDisplay: YES];
-        else
-            [fTrackerTable reloadData];
-
-    }
-    else
-    {
-        NSAssert1([fTorrents count] == 1, @"Attempting to add tracker with %ld transfers selected", [fTorrents count]);
-
-        NSIndexSet * addedIndexes = [NSIndexSet indexSetWithIndexesInRange: NSMakeRange([fTrackers count]-2, 2)];
-        NSArray * tierAndTrackerBeingAdded = [fTrackers objectsAtIndexes: addedIndexes];
-
-        fTrackers = [fTorrents[0] allTrackerStats];
-        [fTrackers addObjectsFromArray: tierAndTrackerBeingAdded];
-
-        [fTrackerTable setTrackers: fTrackers];
-
-        NSIndexSet * updateIndexes = [NSIndexSet indexSetWithIndexesInRange: NSMakeRange(0, [fTrackers count]-2)],
-                * columnIndexes = [NSIndexSet indexSetWithIndexesInRange: NSMakeRange(0, [[fTrackerTable tableColumns] count])];
-        [fTrackerTable reloadDataForRowIndexes: updateIndexes columnIndexes: columnIndexes];
-    }
+    [self fetchTrackers];
 }
 
 - (void) saveViewSize
@@ -137,6 +101,8 @@
 - (void) clearView
 {
     fTrackers = nil;
+    ++fGeneration;
+    fFetchPending = NO;
 }
 
 - (NSInteger) numberOfRowsInTableView: (NSTableView *) tableView
@@ -206,7 +172,7 @@
 - (void) tableView: (NSTableView *) tableView setObjectValue: (id) object forTableColumn: (NSTableColumn *) tableColumn
     row: (NSInteger) row
 {
-    Torrent * torrent= fTorrents[0];
+    Torrent * torrent = fTorrents[0];
 
     BOOL added = NO;
     for (NSString * tracker in [object componentsSeparatedByString: @"\n"])
@@ -216,12 +182,15 @@
     if (!added)
         NSBeep();
 
-    //reset table with either new or old value
-    fTrackers = [torrent allTrackerStats];
+    //drop the "New Tier" header and the edited row; the refetch brings in the real tracker
+    [fTrackers removeObjectsInRange: NSMakeRange([fTrackers count]-2, 2)];
 
     [fTrackerTable setTrackers: fTrackers];
     [fTrackerTable reloadData];
     [fTrackerTable deselectAll: self];
+
+    ++fGeneration;
+    [self fetchTrackers];
 
     [[NSNotificationCenter defaultCenter] postNotificationName: @"UpdateUI" object: nil]; //incase sort by tracker
 }
@@ -232,8 +201,6 @@
     if ([fTrackerTable editedRow] != -1)
         return;
 
-    [self updateInfo];
-
     if ([[sender cell] tagForSegment: [sender selectedSegment]] == TRACKER_REMOVE_TAG)
         [self removeTrackers];
     else
@@ -243,6 +210,64 @@
 @end
 
 @implementation InfoTrackersViewController (Private)
+
+- (void) fetchTrackers
+{
+    if (fFetchInFlight)
+    {
+        fFetchPending = YES;
+        return;
+    }
+    fFetchInFlight = YES;
+
+    const NSUInteger generation = fGeneration;
+    [Torrent fetchTrackerStatsForTorrents: fTorrents completion: ^(NSMutableArray * trackers) {
+        fFetchInFlight = NO;
+
+        //drop results that predate a selection change or an add/remove, or that land while the remove alert is up
+        if (generation == fGeneration && !fAlertShowing)
+            [self applyTrackers: trackers];
+
+        if (fFetchPending)
+        {
+            fFetchPending = NO;
+            if ([fTorrents count] > 0)
+                [self fetchTrackers];
+        }
+    }];
+}
+
+- (void) applyTrackers: (NSMutableArray *) trackers
+{
+    if ([fTrackerTable editedRow] == -1)
+    {
+        NSArray * oldTrackers = fTrackers;
+        fTrackers = trackers;
+
+        [fTrackerTable setTrackers: fTrackers];
+
+        if (oldTrackers && [fTrackers isEqualToArray: oldTrackers])
+            [fTrackerTable setNeedsDisplay: YES];
+        else
+            [fTrackerTable reloadData];
+    }
+    else
+    {
+        NSAssert1([fTorrents count] == 1, @"Attempting to add tracker with %ld transfers selected", [fTorrents count]);
+
+        //keep the "New Tier" header and the row being edited at the end
+        NSArray * tierAndTrackerBeingAdded = [fTrackers subarrayWithRange: NSMakeRange([fTrackers count]-2, 2)];
+
+        fTrackers = trackers;
+        [fTrackers addObjectsFromArray: tierAndTrackerBeingAdded];
+
+        [fTrackerTable setTrackers: fTrackers];
+
+        NSIndexSet * updateIndexes = [NSIndexSet indexSetWithIndexesInRange: NSMakeRange(0, [fTrackers count]-2)],
+                * columnIndexes = [NSIndexSet indexSetWithIndexesInRange: NSMakeRange(0, [[fTrackerTable tableColumns] count])];
+        [fTrackerTable reloadDataForRowIndexes: updateIndexes columnIndexes: columnIndexes];
+    }
+}
 
 - (void) setupInfo
 {
@@ -308,6 +333,11 @@
             if (groupSelected || [selectedIndexes containsIndex: i])
             {
                 Torrent * torrent = [(TrackerNode *)object torrent];
+                if (!torrent) {
+                    [removeIndexes addIndex: i]; // torrent is gone so drop its row
+                    continue;
+                }
+
                 NSMutableSet * removeSet;
                 if (!(removeSet = removeIdentifiers[torrent]))
                 {
@@ -374,30 +404,33 @@
 
         [alert setShowsSuppressionButton: YES];
 
+        const NSUInteger generation = fGeneration;
+        fAlertShowing = YES;
         NSInteger result = [alert runModal];
+        fAlertShowing = NO;
+
         if ([[alert suppressionButton] state] == NSOnState)
             [[NSUserDefaults standardUserDefaults] setBool: NO forKey: @"WarningRemoveTrackers"];
 
-        if (result != NSAlertFirstButtonReturn)
+        //the selection or tracker list changed while the alert was up, so removeIndexes no longer match
+        if (result != NSAlertFirstButtonReturn || generation != fGeneration)
             return;
     }
 
 
     [fTrackerTable beginUpdates];
-
     for (Torrent * torrent in removeIdentifiers)
         [torrent removeTrackers: removeIdentifiers[torrent]];
 
-    //reset table with either new or old value
-    fTrackers = [[NSMutableArray alloc] init];
-    for (Torrent * torrent in fTorrents)
-        [fTrackers addObjectsFromArray: [torrent allTrackerStats]];
-
+    //remove the rows locally so the animation has a consistent model
+    [fTrackers removeObjectsAtIndexes: removeIndexes];
     [fTrackerTable removeRowsAtIndexes: removeIndexes withAnimation: NSTableViewAnimationSlideLeft];
-
     [fTrackerTable setTrackers: fTrackers];
-
     [fTrackerTable endUpdates];
+
+    //the refetch renumbers any tiers that shifted
+    ++fGeneration;
+    [self fetchTrackers];
 
     [[NSNotificationCenter defaultCenter] postNotificationName: @"UpdateUI" object: nil]; //incase sort by tracker
 }
